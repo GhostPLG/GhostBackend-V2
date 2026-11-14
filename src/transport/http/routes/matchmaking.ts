@@ -23,6 +23,57 @@ const SESSIONS = new Map<string, Record<string, any>>();
 // liga accountId -> último ticket/playlist, para o WS recuperar contexto
 const LAST_CONTEXT = new Map<string, { playlist: string; region: string }>();
 
+
+// ---------------------------------------------------------------------------
+// Cleanup automático de estado em memória
+// ---------------------------------------------------------------------------
+
+// TTL para tickets (1 hora) e sessões (2 horas)
+const TICKET_TTL = 3600_000; // 1 hora
+const SESSION_TTL = 7200_000; // 2 horas
+
+/** Limpa tickets expirados */
+const cleanupTickets = (): void => {
+  const now = Date.now();
+  let deletedCount = 0;
+  
+  for (const [id, ticket] of TICKETS.entries()) {
+    if (now - ticket.createdAt > TICKET_TTL) {
+      TICKETS.delete(id);
+      deletedCount++;
+    }
+  }
+  
+  if (deletedCount > 0) {
+    console.log(`[mm] cleanup: ${deletedCount} tickets expirados removidos | total=${TICKETS.size}`);
+  }
+};
+
+/** Limpa sessões expiradas */
+const cleanupSessions = (): void => {
+  const now = Date.now();
+  let deletedCount = 0;
+  
+  for (const [id, session] of SESSIONS.entries()) {
+    const expiresAt = new Date(session.expiresAt || session.createdAt).getTime();
+    if (now > expiresAt + SESSION_TTL) {
+      SESSIONS.delete(id);
+      deletedCount++;
+    }
+  }
+  
+  if (deletedCount > 0) {
+    console.log(`[mm] cleanup: ${deletedCount} sessões expiradas removidas | total=${SESSIONS.size}`);
+  }
+};
+
+// Inicia cleanup a cada 5 minutos
+setInterval(() => {
+  cleanupTickets();
+  cleanupSessions();
+}, 5 * 60 * 1000);
+
+
 const signTicket = (ticketId: string, accountId: string): string => {
   const payload = Buffer.from(
     JSON.stringify({ tid: ticketId, sub: accountId, exp: Date.now() + 3600_000 })
@@ -62,6 +113,12 @@ export const registerSession = (session: Record<string, any>): void => {
 };
 
 export const getLastContext = (accountId: string) => LAST_CONTEXT.get(accountId);
+
+
+// Função para remover sessão manualmente
+export const removeSession = (sessionId: string): boolean => {
+  return SESSIONS.delete(sessionId);
+};
 
 // ---------------------------------------------------------------------------
 // 1. Ticket de matchmaking — primeiro passo do fluxo no 6.31
