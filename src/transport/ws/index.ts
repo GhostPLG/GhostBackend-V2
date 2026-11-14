@@ -1,8 +1,9 @@
 import http from "http";
-import { WebSocketServer } from "ws";
+import { WebSocketServer, WebSocket } from "ws";
 import jwt from "jsonwebtoken";
 import { handleMatchmaker } from "./matchmaker";
 import { getLastContext, getMostRecentAccountId } from "../http/routes/matchmaking";
+import { env } from "../../bootstrap/env";
 
 /** Extrai query params de um req.url possivelmente malformado como "//" */
 const parseQuery = (rawUrl?: string): URLSearchParams => {
@@ -11,6 +12,66 @@ const parseQuery = (rawUrl?: string): URLSearchParams => {
   if (qIndex === -1) return new URLSearchParams();
   return new URLSearchParams(rawUrl.slice(qIndex + 1));
 };
+
+// Tracking de conexões ativas para cleanup
+const activeConnections = new Set<WebSocket>();
+
+/** Valida token JWT do WebSocket */
+const validateWebSocketToken = (token: string | null): { accountId: string; displayName: string } | null => {
+  if (!token) return null;
+  
+  try {
+    const cleanToken = token.replace(/^eg1~/i, "");
+    const payload = jwt.verify(cleanToken, env.jwtSecret) as { sub: string; dn: string };
+    
+    if (!payload.sub) return null;
+    
+    return {
+      accountId: payload.sub,
+      displayName: payload.dn || payload.sub,
+    };
+  } catch (err) {
+    console.log(`[ws] token inválido: ${err}`);
+    return null;
+  }
+};
+
+/** Extrai token do query param ou header */
+const extractTokenFromRequest = (req: http.IncomingMessage, params: URLSearchParams): string | null => {
+  const tokenParam = params.get("token") || params.get("access_token") || params.get("bearer");
+  if (tokenParam) return tokenParam;
+  
+  const authHeader = req.headers.authorization;
+  if (authHeader) {
+    const match = /^Bearer\s+(.+)$/i.exec(authHeader);
+    if (match) return match[1];
+  }
+  
+  const cookies = req.headers.cookie;
+  if (cookies) {
+    const match = /(?:^|;\s*)access_token=([^;]+)/.exec(cookies);
+    if (match) return match[1];
+  }
+  
+  return null;
+};
+
+/** Limpa conexões fechadas do tracking */
+const cleanupClosedConnections = (): void => {
+  let deletedCount = 0;
+  for (const ws of activeConnections) {
+    if (ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+      activeConnections.delete(ws);
+      deletedCount++;
+    }
+  }
+  if (deletedCount > 0) {
+    console.log(`[ws] cleanup: ${deletedCount} conexões fechadas removidas | total=${activeConnections.size}`);
+  }
+};
+
+// Cleanup a cada minuto
+setInterval(cleanupClosedConnections, 60_000);
 
 export const attachWebSocket = (server: http.Server): void => {
   const wss = new WebSocketServer({
@@ -25,42 +86,88 @@ export const attachWebSocket = (server: http.Server): void => {
         "[ws] upgrade | url:", info.req.url,
         "| headers:", JSON.stringify(info.req.headers["sec-websocket-protocol"] ?? null)
       );
+      
+      const params = parseQuery(info.req.url);
+      const token = extractTokenFromRequest(info.req, params);
+      
+      if (token) {
+        const auth = validateWebSocketToken(token);
+        if (auth) {
+          console.log(`[ws] token válido para account: ${auth.accountId}`);
+          (info.req as any).wsAuth = auth;
+          return done(true);
+        }
+      }
+      
+      console.log("[ws] conexão SEM token JWT - usando fallback");
       done(true);
     },
   });
 
-  wss.on("connection", (ws, req) => {
+  wss.on("connection", (ws: WebSocket, req) => {
+    activeConnections.add(ws);
+    
     const protocol = req.headers["sec-websocket-protocol"];
     console.log("[ws] conexão | protocol:", protocol, "| url:", req.url);
 
     if (protocol === "xmpp") {
       console.log("[ws] XMPP solicitado — não implementado");
       ws.close(1000, "xmpp not implemented");
+      activeConnections.delete(ws);
       return;
     }
 
-    // sem new URL() — o cliente manda "//" e isso quebra o parser
     const params = parseQuery(req.url);
-    let accountId =
-      params.get("accountId") ??
-      params.get("playerId") ??
-      params.get("account_id") ??
-      undefined;
+    
+    let accountId: string | undefined;
+    let playlist = "playlist_defaultsolo";
+    let region = "NAE";
+    
+    const wsAuth = (req as any).wsAuth;
+    if (wsAuth) {
+      accountId = wsAuth.accountId;
+      console.log(`[ws] autenticado via JWT: ${accountId}`);
+    }
+    
+    if (!accountId) {
+      accountId =
+        params.get("accountId") ??
+        params.get("playerId") ??
+        params.get("account_id") ??
+        undefined;
+    }
 
-    // fallback: único ticket pendente recente
     if (!accountId) {
       accountId = getMostRecentAccountId();
     }
 
     const ctx = accountId ? getLastContext(accountId) : undefined;
+    if (ctx) {
+      playlist = ctx.playlist;
+      region = ctx.region;
+    }
+
+    ws.on("close", () => {
+      activeConnections.delete(ws);
+      console.log(`[ws] conexão fechada | account=${accountId} | total=${activeConnections.size}`);
+    });
+
+    ws.on("error", (err) => {
+      console.log(`[ws] erro | account=${accountId} | error=${(err as Error).message}`);
+      activeConnections.delete(ws);
+    });
 
     handleMatchmaker(
       ws,
       accountId ?? "unknown",
-      ctx?.playlist ?? "playlist_defaultsolo",
-      ctx?.region ?? "NAE"
+      playlist,
+      region
     );
   });
 
   console.log("[ws] servidor WebSocket anexado");
+  console.log("[ws] autenticação JWT opcional habilitada");
+  console.log(`[ws] conexões ativas serão trackeadas (cleanup a cada 60s)`);
 };
+
+export const getActiveConnectionCount = (): number => activeConnections.size;
