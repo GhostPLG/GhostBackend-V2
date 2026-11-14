@@ -1,6 +1,7 @@
 import express from "express";
 import cookieParser from "cookie-parser";
 import http from "http";
+import rateLimit from "express-rate-limit";
 import { env } from "./env";
 import { connectDatabase } from "./db";
 import { notFoundHandler } from "../transport/http/middleware/error";
@@ -17,6 +18,37 @@ import { profileLoader } from "../infrastructure/catalog/ProfileLoader";
 
 const app = express();
 
+// Rate limiting para proteger contra brute force
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutos
+  max: 100, // limite de 100 requests por IP
+  message: {
+    errorCode: "errors.com.epicgames.common.too_many_requests",
+    errorMessage: "Too many requests, please try again later",
+    numericErrorCode: 1020,
+    originatingService: "any",
+    intent: "prod",
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+// Limiter mais restritivo para endpoints críticos
+const oauthLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10, // 10 tentativas de login por IP
+  message: {
+    errorCode: "errors.com.epicgames.account.oauth.too_many_attempts",
+    errorMessage: "Too many login attempts, please wait before trying again",
+    numericErrorCode: 1017,
+    originatingService: "any",
+    intent: "prod",
+  },
+  skip: (req) => req.path !== "/account/api/oauth/token",
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 app.use((req, _res, next) => {
   console.log(`[req] ${req.method} ${req.originalUrl}`);
   next();
@@ -25,6 +57,10 @@ app.use((req, _res, next) => {
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
+
+// Aplicar rate limiting
+app.use(authLimiter);
+app.use(oauthLimiter);
 
 app.use(oauthRouter);
 app.use(accountRouter);
@@ -66,9 +102,28 @@ const bootstrap = async (): Promise<void> => {
   });
 };
 
-process.on("uncaughtException", (err) => {
-  console.error("[fatal] exceção não capturada:", err.message);
-});
+let shuttingDown = false;
+
+const shutdown = (reason: string, err?: unknown): void => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+
+  console.error(`[fatal] ${reason}`, err instanceof Error ? err.stack : err);
+
+  server.close(() => {
+    console.error("[fatal] servidor fechado, encerrando");
+    process.exit(1);
+  });
+
+  // não deixa conexão pendurada segurar o processo
+  setTimeout(() => process.exit(1), 5_000).unref();
+};
+
+process.on("uncaughtException", (err) => shutdown("exceção não capturada", err));
+process.on("unhandledRejection", (err) => shutdown("promise rejeitada", err));
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
 
 bootstrap().catch((err) => {
   console.error("[fatal]", err);

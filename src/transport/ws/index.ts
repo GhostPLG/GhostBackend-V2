@@ -1,5 +1,6 @@
 import http from "http";
 import { WebSocketServer } from "ws";
+import jwt from "jsonwebtoken";
 import { handleMatchmaker } from "./matchmaker";
 import { getLastContext, getMostRecentAccountId } from "../http/routes/matchmaking";
 
