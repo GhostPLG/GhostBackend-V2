@@ -186,7 +186,7 @@ const getBattlePassCatalogEntries = () =>
     requirements: [
       {
         requirementType: "DenyOnFulfillment",
-        requiredId: "854FAED044783BF137181887C325FFD2",
+        requiredId: offer.offerId,
         minQuantity: 1,
       },
     ],

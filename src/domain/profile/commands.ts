@@ -179,7 +179,14 @@ export const purchaseCatalogOffer = (
     if (
       athenaProfile.stats.attributes.book_purchased === true ||
       (Array.isArray(purchasedOffers) &&
-        purchasedOffers.includes(offer.offerId))
+        purchasedOffers.some(
+          (entry) =>
+            entry === offer.offerId ||
+            (typeof entry === "object" &&
+              entry !== null &&
+              "offerId" in entry &&
+              entry.offerId === offer.offerId)
+        ))
     ) {
       return { ok: false, reason: "battle_pass_already_owned" };
     }
@@ -205,13 +212,26 @@ export const purchaseCatalogOffer = (
 
   if (offer.type === "battle_pass") {
     const attributes = updatedAthena.stats.attributes;
+    attributes.season_num = offer.season;
     attributes.book_purchased = true;
     const purchasedOffers = Array.isArray(attributes.purchased_bp_offers)
       ? [...attributes.purchased_bp_offers]
       : [];
-    purchasedOffers.push(offer.offerId);
+    purchasedOffers.push({
+      offerId: offer.offerId,
+      bIsFreePassReward: false,
+      purchaseDate: new Date().toISOString(),
+      lootResult: [],
+      currencyType: "MtxCurrency",
+      totalCurrencyPaid: offer.price,
+    });
     attributes.purchased_bp_offers = purchasedOffers;
 
+    athenaChanges.push({
+      changeType: "statModified",
+      name: "season_num",
+      value: offer.season,
+    });
     athenaChanges.push({
       changeType: "statModified",
       name: "book_purchased",

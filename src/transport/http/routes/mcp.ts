@@ -8,7 +8,7 @@ import {
 } from "../../../infrastructure/catalog/fortnite-6.31";
 import { fullProfileUpdate, deltaUpdate } from "../../../domain/profile/envelope";
 import { profileNotFound } from "../middleware/errors";
-import { Profile } from "../../../domain/profile/Profile";
+import { Profile, bumpRevision } from "../../../domain/profile/Profile";
 import {
   equipBattleRoyaleCustomization,
   purchaseCatalogOffer,
@@ -35,6 +35,55 @@ const loadOrSeedProfile = async (
     const saved = await profiles.save(toSave);
     if (!saved) throw new Error(`Failed to initialize ${profileId} profile`);
     profile = saved;
+  }
+
+  if (
+    profileId === "athena" &&
+    Array.isArray(profile.stats.attributes.purchased_bp_offers)
+  ) {
+    let migrated = false;
+    let migratedSeasonNumber: number | undefined;
+    const purchasedOffers =
+      profile.stats.attributes.purchased_bp_offers.map((entry) => {
+        if (typeof entry !== "string") return entry;
+        const offer = findCatalogOffer(entry);
+        if (!offer || offer.type !== "battle_pass") return entry;
+        migrated = true;
+        migratedSeasonNumber = offer.season;
+        return {
+          offerId: entry,
+          bIsFreePassReward: false,
+          purchaseDate: profile.updatedAt,
+          lootResult: [],
+          currencyType: "MtxCurrency",
+          totalCurrencyPaid: offer.price,
+        };
+      });
+
+    if (migrated) {
+      const normalizedProfile = structuredClone(profile);
+      normalizedProfile.stats.attributes.purchased_bp_offers =
+        purchasedOffers;
+      if (migratedSeasonNumber !== undefined) {
+        normalizedProfile.stats.attributes.season_num =
+          migratedSeasonNumber;
+      }
+      normalizedProfile.stats.attributes.book_purchased = true;
+      bumpRevision(normalizedProfile);
+      const saved = await profiles.saveIfRevision(
+        normalizedProfile,
+        profile.rvn
+      );
+      if (!saved) {
+        throw new Error(
+          `Failed to migrate battle pass ownership for ${accountId}`
+        );
+      }
+      profile = saved;
+      console.log(
+        `[battlepass] migrated existing purchase | account=${accountId} | season=${migratedSeasonNumber}`
+      );
+    }
   }
 
   return profile;
