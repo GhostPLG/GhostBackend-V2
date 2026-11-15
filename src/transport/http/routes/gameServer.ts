@@ -79,6 +79,8 @@ const encodeProfileSnapshot = (profile: Profile): string => {
     `character=${getSlotItem(locker, "Character")}`,
     `backpack=${getSlotItem(locker, "Backpack")}`,
     `pickaxe=${getSlotItem(locker, "Pickaxe")}`,
+    `glider=${getSlotItem(locker, "Glider")}`,
+    `contrail=${getSlotItem(locker, "SkyDiveContrail")}`,
   ];
   const questDefinitions = getSeason6DailyQuests();
 
