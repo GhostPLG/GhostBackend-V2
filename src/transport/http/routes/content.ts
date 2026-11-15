@@ -187,7 +187,11 @@ contentRouter.get("/fortnite/api/calendar/v1/timeline", (_req, res) => {
             validFrom: now.toISOString(),
             activeEvents,
             state: {
-              activeStorefronts: ["BRDailyStorefront", "BRWeeklyStorefront"],
+              activeStorefronts: [
+                "BRDailyStorefront",
+                "BRWeeklyStorefront",
+                "BRSeasonStorefront",
+              ],
               eventNamedWeights: {},
               seasonNumber: 6,
               seasonTemplateId: "AthenaSeason:athenaseason6",
