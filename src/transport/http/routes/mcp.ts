@@ -11,9 +11,11 @@ import { profileNotFound } from "../middleware/errors";
 import { Profile, bumpRevision } from "../../../domain/profile/Profile";
 import {
   equipBattleRoyaleCustomization,
+  ensureDailyQuests,
   markItemsSeen,
   purchaseCatalogOffer,
   reconcileBattlePassRewards,
+  rerollDailyQuest,
   removeGiftBox,
   setBattleRoyaleBanner,
   setCosmeticLockerSlot,
@@ -141,6 +143,26 @@ mcpRouter.post(
       if (!ctx) return;
 
       let profile = ctx.profile;
+      if (ctx.profileId === "athena") {
+        const dailyQuestResult = ensureDailyQuests(profile);
+        if (dailyQuestResult.profileChanges.length > 0) {
+          const saved = await profiles.saveIfRevision(
+            dailyQuestResult.changedProfile,
+            profile.rvn
+          );
+          if (!saved) {
+            return epicError(
+              res,
+              409,
+              "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+              "The athena profile changed. Retry loading daily challenges.",
+              12813
+            );
+          }
+          profile = saved;
+        }
+      }
+
       if (
         ctx.profileId === "athena" &&
         profile.stats.attributes.book_purchased === true &&
@@ -479,6 +501,103 @@ mcpRouter.post(
     return res.json(
       deltaUpdate(saved, ctx.profile.rvn, result.profileChanges)
     );
+  }
+);
+
+mcpRouter.post(
+  "/fortnite/api/game/v2/profile/:accountId/client/ClientQuestLogin",
+  requireAuth,
+  async (req: AuthenticatedRequest, res, next: NextFunction) => {
+    try {
+      const ctx = await resolveProfile(req, res);
+      if (!ctx) return;
+      if (ctx.profileId !== "athena") {
+        return res.json(deltaUpdate(ctx.profile, ctx.profile.rvn, []));
+      }
+
+      const result = ensureDailyQuests(ctx.profile);
+      if (result.profileChanges.length === 0) {
+        return res.json(deltaUpdate(ctx.profile, ctx.profile.rvn, []));
+      }
+
+      const saved = await profiles.saveIfRevision(
+        result.changedProfile,
+        ctx.profile.rvn
+      );
+      if (!saved) {
+        return epicError(
+          res,
+          409,
+          "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+          "The athena profile changed. Retry loading daily challenges.",
+          12813
+        );
+      }
+      return res.json(
+        deltaUpdate(saved, ctx.profile.rvn, result.profileChanges)
+      );
+    } catch (error) {
+      return next(error);
+    }
+  }
+);
+
+mcpRouter.post(
+  "/fortnite/api/game/v2/profile/:accountId/client/FortRerollDailyQuest",
+  requireAuth,
+  async (req: AuthenticatedRequest, res, next: NextFunction) => {
+    try {
+      const ctx = await resolveProfile(req, res);
+      if (!ctx) return;
+      const questId = req.body?.questId;
+      if (ctx.profileId !== "athena" || typeof questId !== "string") {
+        return epicError(
+          res,
+          400,
+          "errors.com.epicgames.fortnite.invalid_request",
+          "A valid daily quest ID is required.",
+          16027
+        );
+      }
+
+      const result = rerollDailyQuest(ctx.profile, questId);
+      if (!result.changedItemId) {
+        return epicError(
+          res,
+          403,
+          "errors.com.epicgames.modules.gamesubcatalog.purchase_not_allowed",
+          "The daily quest cannot be rerolled.",
+          28004
+        );
+      }
+
+      const saved = await profiles.saveIfRevision(
+        result.changedProfile,
+        ctx.profile.rvn
+      );
+      if (!saved) {
+        return epicError(
+          res,
+          409,
+          "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+          "The athena profile changed. Retry rerolling the daily quest.",
+          12813
+        );
+      }
+      const newQuest = saved.items[result.changedItemId];
+      return res.json({
+        ...deltaUpdate(saved, ctx.profile.rvn, result.profileChanges),
+        notifications: [
+          {
+            type: "dailyQuestReroll",
+            primary: true,
+            newQuestId: newQuest.templateId,
+          },
+        ],
+      });
+    } catch (error) {
+      return next(error);
+    }
   }
 );
 

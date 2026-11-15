@@ -1,4 +1,5 @@
 // src/domain/profile/commands.ts
+import { createHash } from "crypto";
 import {
   Profile,
   ProfileChange,
@@ -6,6 +7,7 @@ import {
   emptyProfile,
 } from "./Profile";
 import { v4 as uuid } from "uuid";
+import { getSeason6DailyQuests } from "../../infrastructure/catalog/DailyQuests";
 
 export interface McpCommandResult {
   changedItemId: string | null;
@@ -971,6 +973,294 @@ export const markItemsSeen = (
     changedItemId: firstChangedItemId,
     changedProfile: updated,
     profileChanges,
+  };
+};
+
+export const ensureDailyQuests = (
+  profile: Profile,
+  now = new Date()
+): McpCommandResult => {
+  if (profile.profileId !== "athena") {
+    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
+  }
+
+  const updated = structuredClone(profile);
+  const attributes = updated.stats.attributes;
+  const questManager = isRecord(attributes.quest_manager)
+    ? { ...attributes.quest_manager }
+    : {};
+  const today = now.toISOString().slice(0, 10);
+  const lastLoginDay =
+    typeof questManager.dailyLoginInterval === "string"
+      ? questManager.dailyLoginInterval.slice(0, 10)
+      : "";
+  const dailyQuestItems = Object.entries(updated.items).filter(([, item]) =>
+    item.templateId.toLowerCase().startsWith("quest:athenadaily")
+  );
+  const profileChanges: ProfileChange[] = [];
+
+  if (lastLoginDay !== today) {
+    for (const [itemId] of dailyQuestItems) {
+      delete updated.items[itemId];
+      profileChanges.push({ changeType: "itemRemoved", itemId });
+    }
+  }
+
+  const activeDailyQuests = Object.values(updated.items).filter((item) =>
+    item.templateId.toLowerCase().startsWith("quest:athenadaily")
+  );
+  const existingTemplates = new Set(
+    activeDailyQuests.map((item) => item.templateId.toLowerCase())
+  );
+  const dailyQuestDefinitions = getSeason6DailyQuests();
+  const seed = `${profile.accountId}:${today}`;
+  const candidates = dailyQuestDefinitions
+    .filter((quest) => !existingTemplates.has(quest.templateId.toLowerCase()))
+    .sort((left, right) => {
+      const leftHash = createHash("sha256")
+        .update(`${seed}:${left.templateId}`)
+        .digest("hex");
+      const rightHash = createHash("sha256")
+        .update(`${seed}:${right.templateId}`)
+        .digest("hex");
+      return leftHash.localeCompare(rightHash);
+    });
+
+  const questsToCreate = Math.max(0, 3 - activeDailyQuests.length);
+  for (const quest of candidates.slice(0, questsToCreate)) {
+    const itemId = uuid().replace(/-/g, "");
+    const createdAt = now.toISOString();
+    const item = {
+      templateId: quest.templateId,
+      attributes: {
+        creation_time: createdAt,
+        level: -1,
+        item_seen: false,
+        sent_new_notification: false,
+        xp_reward_scalar: 1,
+        quest_state: "Active",
+        last_state_change_time: createdAt,
+        max_level_bonus: 0,
+        xp: 0,
+        favorite: false,
+        ...Object.fromEntries(
+          quest.objectives.map((objective) => [`completion_${objective}`, 0])
+        ),
+      },
+      quantity: 1,
+    };
+    updated.items[itemId] = item;
+    profileChanges.push({ changeType: "itemAdded", itemId, item });
+  }
+
+  const nextQuestManager = {
+    ...questManager,
+    dailyLoginInterval:
+      lastLoginDay === today
+        ? questManager.dailyLoginInterval
+        : now.toISOString(),
+    dailyQuestRerolls:
+      lastLoginDay === today
+        ? Number(questManager.dailyQuestRerolls ?? 0)
+        : 1,
+  };
+  if (
+    JSON.stringify(attributes.quest_manager) !==
+    JSON.stringify(nextQuestManager)
+  ) {
+    attributes.quest_manager = nextQuestManager;
+    profileChanges.push({
+      changeType: "statModified",
+      name: "quest_manager",
+      value: nextQuestManager,
+    });
+  }
+
+  if (profileChanges.length === 0) {
+    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
+  }
+
+  bumpRevision(updated);
+  const firstAddedItemId = profileChanges.find(
+    (change) => change.changeType === "itemAdded"
+  )?.itemId;
+  return {
+    changedItemId:
+      typeof firstAddedItemId === "string" ? firstAddedItemId : null,
+    changedProfile: updated,
+    profileChanges,
+  };
+};
+
+export const updateDailyQuestProgress = (
+  profile: Profile,
+  questIdOrTemplateId: string,
+  objective: string,
+  progress: number
+): McpCommandResult | null => {
+  const questEntry =
+    profile.items[questIdOrTemplateId] !== undefined
+      ? [questIdOrTemplateId, profile.items[questIdOrTemplateId]] as const
+      : Object.entries(profile.items).find(
+          ([, item]) =>
+            item.templateId.toLowerCase() ===
+            questIdOrTemplateId.toLowerCase()
+        );
+  const questId = questEntry?.[0];
+  const quest = questEntry?.[1];
+  if (
+    profile.profileId !== "athena" ||
+    !questId ||
+    !quest ||
+    !quest.templateId.toLowerCase().startsWith("quest:athenadaily") ||
+    quest.attributes.quest_state !== "Active" ||
+    !Number.isSafeInteger(progress) ||
+    progress < 0 ||
+    progress > 0x7fffffff ||
+    !/^[a-z0-9_]+$/i.test(objective)
+  ) {
+    return null;
+  }
+
+  const definition = getSeason6DailyQuests().find(
+    (candidate) =>
+      candidate.templateId.toLowerCase() === quest.templateId.toLowerCase()
+  );
+  const progressAttribute = `completion_${objective}`;
+  if (
+    !definition?.objectives.includes(objective) ||
+    !Object.prototype.hasOwnProperty.call(
+      quest.attributes,
+      progressAttribute
+    )
+  ) {
+    return null;
+  }
+
+  const currentProgress = quest.attributes[progressAttribute];
+  if (
+    typeof currentProgress !== "number" ||
+    !Number.isSafeInteger(currentProgress) ||
+    currentProgress < 0
+  ) {
+    return null;
+  }
+  if (progress <= currentProgress) {
+    return {
+      changedItemId: null,
+      changedProfile: profile,
+      profileChanges: [],
+    };
+  }
+
+  const updated = structuredClone(profile);
+  updated.items[questId].attributes[progressAttribute] = progress;
+  bumpRevision(updated);
+  return {
+    changedItemId: questId,
+    changedProfile: updated,
+    profileChanges: [
+      {
+        changeType: "itemAttrChanged",
+        itemId: questId,
+        attributeName: progressAttribute,
+        attributeValue: progress,
+      },
+    ],
+  };
+};
+
+export const rerollDailyQuest = (
+  profile: Profile,
+  questId: string,
+  now = new Date()
+): McpCommandResult => {
+  const quest = profile.items[questId];
+  const questManager = profile.stats.attributes.quest_manager;
+  if (
+    profile.profileId !== "athena" ||
+    !quest ||
+    !quest.templateId.toLowerCase().startsWith("quest:athenadaily") ||
+    !isRecord(questManager) ||
+    questManager.dailyLoginInterval?.toString().slice(0, 10) !==
+      now.toISOString().slice(0, 10) ||
+    questManager.dailyQuestRerolls !== 1
+  ) {
+    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
+  }
+
+  const otherDailyTemplates = new Set(
+    Object.entries(profile.items)
+      .filter(
+        ([itemId, item]) =>
+          itemId !== questId &&
+          item.templateId.toLowerCase().startsWith("quest:athenadaily")
+      )
+      .map(([, item]) => item.templateId.toLowerCase())
+  );
+  const replacements = getSeason6DailyQuests()
+    .filter(
+      (candidate) =>
+        candidate.templateId.toLowerCase() !== quest.templateId.toLowerCase() &&
+        !otherDailyTemplates.has(candidate.templateId.toLowerCase())
+    )
+    .sort((left, right) => {
+      const seed = `${profile.accountId}:${now.toISOString().slice(0, 10)}:${questId}`;
+      const leftHash = createHash("sha256")
+        .update(`${seed}:${left.templateId}`)
+        .digest("hex");
+      const rightHash = createHash("sha256")
+        .update(`${seed}:${right.templateId}`)
+        .digest("hex");
+      return leftHash.localeCompare(rightHash);
+    });
+  const replacement = replacements[0];
+  if (!replacement) {
+    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
+  }
+
+  const updated = structuredClone(profile);
+  const nowIso = now.toISOString();
+  const newQuestId = uuid().replace(/-/g, "");
+  const newQuest = {
+    templateId: replacement.templateId,
+    attributes: {
+      creation_time: nowIso,
+      level: -1,
+      item_seen: false,
+      sent_new_notification: false,
+      xp_reward_scalar: 1,
+      quest_state: "Active",
+      last_state_change_time: nowIso,
+      max_level_bonus: 0,
+      xp: 0,
+      favorite: false,
+      ...Object.fromEntries(
+        replacement.objectives.map((objective) => [`completion_${objective}`, 0])
+      ),
+    },
+    quantity: 1,
+  };
+  delete updated.items[questId];
+  updated.items[newQuestId] = newQuest;
+  const updatedQuestManager = {
+    ...questManager,
+    dailyQuestRerolls: 0,
+  };
+  updated.stats.attributes.quest_manager = updatedQuestManager;
+  bumpRevision(updated);
+  return {
+    changedItemId: newQuestId,
+    changedProfile: updated,
+    profileChanges: [
+      { changeType: "itemRemoved", itemId: questId },
+      { changeType: "itemAdded", itemId: newQuestId, item: newQuest },
+      {
+        changeType: "statModified",
+        name: "quest_manager",
+        value: updatedQuestManager,
+      },
+    ],
   };
 };
 

@@ -1,0 +1,58 @@
+[
+  {
+    "templateId": "Quest:AthenaDaily_Outlive_Solo",
+    "objectives": ["daily_athena_outlive_solo_players"]
+  },
+  {
+    "templateId": "Quest:AthenaDaily_Outlive_Squad",
+    "objectives": ["daily_athena_outlive_squad_players_v2"]
+  },
+  {
+    "templateId": "Quest:AthenaDaily_Outlive",
+    "objectives": ["daily_athena_outlive_players_v3"]
+  },
+  {
+    "templateId": "Quest:AthenaDaily_PlayMatches",
+    "objectives": ["daily_athena_play_matches_v3"]
+  },
+  {
+    "templateId": "Quest:AthenaDaily_Solo_Top25",
+    "objectives": ["daily_athena_solo_top25_v2"]
+  },
+  {
+    "templateId": "Quest:AthenaDaily_Squad_Top6",
+    "objectives": ["daily_athena_squad_top6_v2"]
+  },
+  {
+    "templateId": "Quest:AthenaDailyQuest_InteractAmmoCrate",
+    "objectives": ["athena_daily_loot_ammobox_v2"]
+  },
+  {
+    "templateId": "Quest:AthenaDailyQuest_InteractTreasureChest",
+    "objectives": ["daily_athena_loot_chest_v2"]
+  },
+  {
+    "templateId": "Quest:AthenaDailyQuest_PlayerElimination",
+    "objectives": ["athena_daily_kill_players_v2"]
+  },
+  {
+    "templateId": "Quest:AthenaDailyQuest_PlayerEliminationAssaultRifles",
+    "objectives": ["athena_daily_kill_players_assault_rifles"]
+  },
+  {
+    "templateId": "Quest:AthenaDailyQuest_PlayerEliminationPistols",
+    "objectives": ["athena_daily_kill_players_pistol_v3"]
+  },
+  {
+    "templateId": "Quest:AthenaDailyQuest_PlayerEliminationShotguns",
+    "objectives": ["athena_daily_kill_players_shotgun_v2"]
+  },
+  {
+    "templateId": "Quest:AthenaDailyQuest_PlayerEliminationSMGs",
+    "objectives": ["athena_daily_kill_players_smg_v2"]
+  },
+  {
+    "templateId": "Quest:AthenaDailyQuest_PlayerEliminationSniperRifles",
+    "objectives": ["athena_daily_kill_players_sniper_v2"]
+  }
+]
