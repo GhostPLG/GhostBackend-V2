@@ -1,5 +1,10 @@
 // src/domain/profile/commands.ts
-import { Profile, ProfileChange, bumpRevision } from "./Profile";
+import {
+  Profile,
+  ProfileChange,
+  bumpRevision,
+  emptyProfile,
+} from "./Profile";
 
 export interface McpCommandResult {
   changedItemId: string | null;
@@ -13,6 +18,7 @@ export interface BattlePassRewardTable {
   battleBundleOfferId: string;
   battlePassOfferId: string;
   tierOfferId: string;
+  seasonXpToNextLevel: number[];
   paidRewards: BattlePassRewardTier[];
   freeRewards: BattlePassRewardTier[];
 }
@@ -42,6 +48,34 @@ const LOCKER_TEMPLATE = "CosmeticLocker:cosmeticlocker_athena";
 const MTX_CURRENCY_TEMPLATE = "Currency:MtxPurchased";
 const MTX_GIVEAWAY_TEMPLATE = "Currency:mtxgiveaway";
 const REWARD_CLAIMS_ATTRIBUTE = "battle_pass_rewards_granted";
+const SEASONAL_XP_TEMPLATE = "AccountResource:athenaseasonalxp";
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const VARIANT_TOKEN_REWARDS: Record<
+  string,
+  { cosmeticTemplateId: string; channel: string; variant: string }
+> = {
+  "cosmeticvarianttoken:vtid_033_petcarrier_dog_styleb": {
+    cosmeticTemplateId: "AthenaBackpack:petcarrier_001_dog",
+    channel: "Material",
+    variant: "Mat1",
+  },
+  "cosmeticvarianttoken:vtid_034_petcarrier_dog_stylec": {
+    cosmeticTemplateId: "AthenaBackpack:petcarrier_001_dog",
+    channel: "Material",
+    variant: "Mat2",
+  },
+  "cosmeticvarianttoken:vtid_035_petcarrier_dragon_styleb": {
+    cosmeticTemplateId: "AthenaBackpack:petcarrier_003_dragon",
+    channel: "Material",
+    variant: "Mat1",
+  },
+  "cosmeticvarianttoken:vtid_036_petcarrier_dragon_stylec": {
+    cosmeticTemplateId: "AthenaBackpack:petcarrier_003_dragon",
+    channel: "Material",
+    variant: "Mat2",
+  },
+};
 
 type CatalogOffer =
   | {
@@ -106,7 +140,8 @@ const grantBattlePassRewards = (
   commonCore: Profile,
   table: BattlePassRewardTable,
   season: number,
-  throughLevel: number
+  throughLevel: number,
+  reconcileOnly = false
 ): BattlePassGrantResult => {
   const athenaChanges: ProfileChange[] = [];
   const commonCoreChanges: ProfileChange[] = [];
@@ -117,6 +152,7 @@ const grantBattlePassRewards = (
         (claim): claim is string => typeof claim === "string"
       )
     : [];
+  const initialClaims = [...claims];
   const claimed = new Set(claims);
   const bookPurchased = attributes.book_purchased === true;
   const tracks: Array<{
@@ -225,30 +261,216 @@ const grantBattlePassRewards = (
     });
   };
 
+  const grantSeasonXp = (quantity: number): void => {
+    const maxLevel = table.seasonXpToNextLevel.length + 1;
+    const currentLevel = attributes.level ?? 1;
+    const currentXp = attributes.xp ?? 0;
+    if (
+      typeof currentLevel !== "number" ||
+      !Number.isSafeInteger(currentLevel) ||
+      currentLevel < 1 ||
+      currentLevel > maxLevel ||
+      typeof currentXp !== "number" ||
+      !Number.isSafeInteger(currentXp) ||
+      currentXp < 0 ||
+      !Number.isSafeInteger(currentXp + quantity)
+    ) {
+      throw new Error("Invalid Battle Royale season XP stats");
+    }
+
+    let level = currentLevel;
+    let xp = currentXp + quantity;
+    while (level < maxLevel) {
+      const xpToNextLevel = table.seasonXpToNextLevel[level - 1];
+      if (!Number.isSafeInteger(xpToNextLevel) || xpToNextLevel <= 0) {
+        throw new Error(`Invalid Season ${season} XP curve at level ${level}`);
+      }
+      if (xp < xpToNextLevel) break;
+      xp -= xpToNextLevel;
+      level += 1;
+    }
+    if (level === maxLevel) xp = 0;
+
+    const currentAccountLevel = attributes.accountLevel ?? currentLevel;
+    if (
+      typeof currentAccountLevel !== "number" ||
+      !Number.isSafeInteger(currentAccountLevel) ||
+      currentAccountLevel < currentLevel
+    ) {
+      throw new Error("Invalid Battle Royale account level stats");
+    }
+    const accountLevel = currentAccountLevel + level - currentLevel;
+    if (!Number.isSafeInteger(accountLevel)) {
+      throw new Error("Invalid Battle Royale account level stats");
+    }
+
+    attributes.xp = xp;
+    attributes.level = level;
+    attributes.accountLevel = accountLevel;
+    setStatChange(athenaChanges, "xp", xp);
+    setStatChange(athenaChanges, "level", level);
+    setStatChange(athenaChanges, "accountLevel", accountLevel);
+  };
+
+  const removeLegacyRewardItems = (templateId: string): void => {
+    const normalizedTemplateId = templateId.toLowerCase();
+    for (const [itemId, item] of Object.entries(athena.items)) {
+      if (item.templateId.toLowerCase() !== normalizedTemplateId) continue;
+      delete athena.items[itemId];
+      athenaChanges.push({ changeType: "itemRemoved", itemId });
+    }
+  };
+
+  const grantVariantReward = (
+    templateId: string,
+    reward: (typeof VARIANT_TOKEN_REWARDS)[string]
+  ): void => {
+    let itemId = Object.keys(athena.items).find(
+      (id) =>
+        athena.items[id].templateId.toLowerCase() ===
+        reward.cosmeticTemplateId.toLowerCase()
+    );
+    if (!itemId) {
+      grantItem(reward.cosmeticTemplateId, 1, "paid");
+      itemId = Object.keys(athena.items).find(
+        (id) =>
+          athena.items[id].templateId.toLowerCase() ===
+          reward.cosmeticTemplateId.toLowerCase()
+      );
+    }
+    if (!itemId) {
+      throw new Error(
+        `Cannot grant Battle Pass style ${templateId} without its cosmetic`
+      );
+    }
+
+    const item = athena.items[itemId];
+    const variants: unknown[] = Array.isArray(item.attributes.variants)
+      ? [...item.attributes.variants]
+      : [];
+    const variantIndex = variants.findIndex(
+      (variant) => isRecord(variant) && variant.channel === reward.channel
+    );
+    const candidate =
+      variantIndex < 0 ? undefined : variants[variantIndex];
+    const currentVariant = isRecord(candidate) ? candidate : undefined;
+    const active =
+      typeof currentVariant?.active === "string"
+        ? currentVariant.active
+        : "Mat0";
+    const owned = Array.isArray(currentVariant?.owned)
+      ? currentVariant.owned.filter(
+          (variant): variant is string => typeof variant === "string"
+        )
+      : [];
+    if (!owned.includes(active)) owned.push(active);
+    if (!owned.includes(reward.variant)) owned.push(reward.variant);
+
+    const updatedVariant: Record<string, unknown> = {
+      ...currentVariant,
+      channel: reward.channel,
+      active,
+      owned,
+    };
+    const ownedBefore = Array.isArray(currentVariant?.owned)
+      ? currentVariant.owned
+      : [];
+    const changed =
+      !currentVariant ||
+      currentVariant.channel !== reward.channel ||
+      currentVariant.active !== active ||
+      ownedBefore.length !== owned.length ||
+      ownedBefore.some((variant, index) => variant !== owned[index]);
+
+    if (changed) {
+      if (variantIndex < 0) variants.push(updatedVariant);
+      else variants[variantIndex] = updatedVariant;
+      item.attributes.variants = variants;
+      athenaChanges.push({
+        changeType: "itemAttrChanged",
+        itemId,
+        attributeName: "variants",
+        attributeValue: variants,
+      });
+    }
+    removeLegacyRewardItems(templateId);
+  };
+
   for (const track of tracks) {
     for (let level = 1; level <= throughLevel; level += 1) {
       const claimKey = `${season}:${track.name}:${level}`;
-      if (claimed.has(claimKey)) continue;
       const tier = track.tiers[level - 1];
       if (!tier) {
         throw new Error(`Missing ${track.name} Battle Pass rewards for level ${level}`);
       }
+      const tierClaimed = claimed.has(claimKey);
       for (const [templateId, quantity] of Object.entries(tier)) {
-        grantItem(templateId, quantity, track.name);
+        const normalizedTemplateId = templateId.toLowerCase();
+        if (normalizedTemplateId === SEASONAL_XP_TEMPLATE.toLowerCase()) {
+          const xpClaimKey = `${season}:${track.name}:season-xp:${level}`;
+          if (!claimed.has(xpClaimKey)) {
+            grantSeasonXp(quantity);
+            claims.push(xpClaimKey);
+            claimed.add(xpClaimKey);
+          }
+          removeLegacyRewardItems(templateId);
+          continue;
+        }
+
+        const variantReward = VARIANT_TOKEN_REWARDS[normalizedTemplateId];
+        if (variantReward) {
+          grantVariantReward(templateId, variantReward);
+          continue;
+        }
+
+        if (!tierClaimed && !reconcileOnly) {
+          grantItem(templateId, quantity, track.name);
+        }
       }
-      claims.push(claimKey);
-      claimed.add(claimKey);
+      if (!tierClaimed && !reconcileOnly) {
+        claims.push(claimKey);
+        claimed.add(claimKey);
+      }
     }
   }
 
   attributes[REWARD_CLAIMS_ATTRIBUTE] = claims;
-  athenaChanges.push({
-    changeType: "statModified",
-    name: REWARD_CLAIMS_ATTRIBUTE,
-    value: claims,
-  });
+  if (
+    claims.length !== initialClaims.length ||
+    claims.some((claim, index) => claim !== initialClaims[index])
+  ) {
+    athenaChanges.push({
+      changeType: "statModified",
+      name: REWARD_CLAIMS_ATTRIBUTE,
+      value: claims,
+    });
+  }
 
   return { athenaChanges, commonCoreChanges, paidLoot };
+};
+
+export const reconcileBattlePassRewards = (
+  athena: Profile,
+  table: BattlePassRewardTable,
+  season: number
+): BattlePassGrantResult => {
+  const bookLevel = athena.stats.attributes.book_level ?? 1;
+  if (
+    typeof bookLevel !== "number" ||
+    !Number.isSafeInteger(bookLevel) ||
+    bookLevel < 1 ||
+    bookLevel > table.paidRewards.length
+  ) {
+    throw new Error("Invalid Battle Pass level while reconciling rewards");
+  }
+  return grantBattlePassRewards(
+    athena,
+    emptyProfile(athena.accountId, "common_core"),
+    table,
+    season,
+    bookLevel,
+    true
+  );
 };
 
 /** Nome do slot que o cliente envia → chave real em locker_slots_data.slots */
@@ -326,6 +548,95 @@ const applyLockerSlotChange = (
     ? profile.items[inventoryItemId].templateId
     : itemToSlot;
   const items = { ...(profile.items ?? {}) } as Record<string, any>;
+  const variantChanges: ProfileChange[] = [];
+  if (Array.isArray(variantUpdates)) {
+    const requestedVariants = variantUpdates.filter(
+      (variant) => variant !== null
+    );
+    if (requestedVariants.length > 0) {
+      if (!inventoryItemId) {
+        return {
+          changedItemId: null,
+          changedProfile: profile,
+          profileChanges: [],
+        };
+      }
+
+      const cosmetic = structuredClone(items[inventoryItemId]);
+      const cosmeticVariants: unknown[] = Array.isArray(
+        cosmetic.attributes.variants
+      )
+        ? [...cosmetic.attributes.variants]
+        : [];
+      let variantsChanged = false;
+      for (const requestedVariant of requestedVariants) {
+        if (
+          !isRecord(requestedVariant) ||
+          typeof requestedVariant.channel !== "string" ||
+          typeof requestedVariant.active !== "string"
+        ) {
+          return {
+            changedItemId: null,
+            changedProfile: profile,
+            profileChanges: [],
+          };
+        }
+
+        const channel = requestedVariant.channel;
+        const active = requestedVariant.active;
+        const variantIndex = cosmeticVariants.findIndex(
+          (variant) =>
+            isRecord(variant) &&
+            typeof variant.channel === "string" &&
+            variant.channel.toLowerCase() === channel.toLowerCase()
+        );
+        const existingVariant =
+          variantIndex < 0 ? undefined : cosmeticVariants[variantIndex];
+        if (!isRecord(existingVariant)) {
+          return {
+            changedItemId: null,
+            changedProfile: profile,
+            profileChanges: [],
+          };
+        }
+
+        const ownedVariants = Array.isArray(existingVariant.owned)
+          ? existingVariant.owned.filter(
+              (variant): variant is string => typeof variant === "string"
+            )
+          : [];
+        if (
+          existingVariant.active !== active &&
+          !ownedVariants.includes(active)
+        ) {
+          return {
+            changedItemId: null,
+            changedProfile: profile,
+            profileChanges: [],
+          };
+        }
+        if (existingVariant.active !== active) {
+          cosmeticVariants[variantIndex] = {
+            ...existingVariant,
+            active,
+          };
+          variantsChanged = true;
+        }
+      }
+
+      if (variantsChanged) {
+        cosmetic.attributes.variants = cosmeticVariants;
+        items[inventoryItemId] = cosmetic;
+        variantChanges.push({
+          changeType: "itemAttrChanged",
+          itemId: inventoryItemId,
+          attributeName: "variants",
+          attributeValue: cosmeticVariants,
+        });
+      }
+    }
+  }
+
   const locker = structuredClone(items[lockerId]);
   const slots = locker?.attributes?.locker_slots_data?.slots ?? {};
   const slot = slots[targetSlot] ?? { items: [""] };
@@ -420,6 +731,7 @@ const applyLockerSlotChange = (
         value: attributes.last_applied_loadout,
       },
       ...favoriteChanges,
+      ...variantChanges,
     ],
   };
 };

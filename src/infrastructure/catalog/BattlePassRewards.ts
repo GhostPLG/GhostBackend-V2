@@ -49,6 +49,30 @@ const validateRewardTiers = (
   });
 };
 
+const validateSeasonXpCurve = (
+  value: unknown,
+  season: number
+): number[] => {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error(
+      `seasonXpToNextLevel must contain the Season ${season} XP thresholds`
+    );
+  }
+
+  return value.map((threshold, index) => {
+    if (
+      typeof threshold !== "number" ||
+      !Number.isSafeInteger(threshold) ||
+      threshold <= 0
+    ) {
+      throw new Error(
+        `Invalid Season ${season} XP threshold at level ${index + 1}`
+      );
+    }
+    return threshold;
+  });
+};
+
 export const getBattlePassRewardTable = (
   season: number
 ): BattlePassRewardTable => {
@@ -82,6 +106,10 @@ export const getBattlePassRewardTable = (
     battleBundleOfferId,
     battlePassOfferId,
     tierOfferId,
+    seasonXpToNextLevel: validateSeasonXpCurve(
+      parsed.seasonXpToNextLevel,
+      season
+    ),
     paidRewards: validateRewardTiers(parsed.paidRewards, "paidRewards"),
     freeRewards: validateRewardTiers(parsed.freeRewards, "freeRewards"),
   };

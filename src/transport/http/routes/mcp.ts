@@ -12,6 +12,7 @@ import { Profile, bumpRevision } from "../../../domain/profile/Profile";
 import {
   equipBattleRoyaleCustomization,
   purchaseCatalogOffer,
+  reconcileBattlePassRewards,
   setBattleRoyaleBanner,
   setCosmeticLockerSlot,
 } from "../../../domain/profile/commands";
@@ -129,18 +130,56 @@ const resolveProfile = async (
 mcpRouter.post(
   "/fortnite/api/game/v2/profile/:accountId/client/QueryProfile",
   requireAuth,
-  async (req: AuthenticatedRequest, res) => {
-    const t0 = performance.now();
-    const ctx = await resolveProfile(req, res);
-    const t1 = performance.now();
+  async (req: AuthenticatedRequest, res, next: NextFunction) => {
+    try {
+      const t0 = performance.now();
+      const ctx = await resolveProfile(req, res);
+      const t1 = performance.now();
 
-    if (!ctx) return;
+      if (!ctx) return;
 
-    res.json(fullProfileUpdate(ctx.profile));
+      let profile = ctx.profile;
+      if (
+        ctx.profileId === "athena" &&
+        profile.stats.attributes.book_purchased === true &&
+        profile.stats.attributes.season_num === 6
+      ) {
+        const updatedProfile = structuredClone(profile);
+        const rewardResult = reconcileBattlePassRewards(
+          updatedProfile,
+          getBattlePassRewardTable(6),
+          6
+        );
+        if (rewardResult.athenaChanges.length > 0) {
+          bumpRevision(updatedProfile);
+          const saved = await profiles.saveIfRevision(
+            updatedProfile,
+            profile.rvn
+          );
+          if (!saved) {
+            return epicError(
+              res,
+              409,
+              "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+              "The athena profile changed. Retry loading the Battle Pass rewards.",
+              12813
+            );
+          }
+          profile = saved;
+          console.log(
+            `[battlepass] reconciled rewards | account=${req.account!.accountId} | level=${profile.stats.attributes.book_level}`
+          );
+        }
+      }
 
-    console.log(
-      `[query] load=${(t1 - t0).toFixed(1)}ms | itens=${Object.keys(ctx.profile.items).length}`
-    );
+      res.json(fullProfileUpdate(profile));
+
+      console.log(
+        `[query] load=${(t1 - t0).toFixed(1)}ms | itens=${Object.keys(profile.items).length}`
+      );
+    } catch (error) {
+      next(error);
+    }
   }
 );
 
