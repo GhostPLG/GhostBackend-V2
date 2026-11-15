@@ -106,10 +106,20 @@
       "past_seasons": [],
       "season_match_boost": 0,
       "loadouts": ["lawin-loadout"],
+      "active_loadout_index": 0,
       "loadout_presets": {
         "CosmeticLoadout:LoadoutSchema_Character": { "0": "lawin-loadout" },
         "CosmeticLoadout:LoadoutSchema_Emotes": { "0": "lawin-loadout" }
       },
+      "favorite_dance": [
+        "AthenaDance:eid_dancemoves",
+        "",
+        "",
+        "",
+        "",
+        ""
+      ],
+      "favorite_itemwraps": ["", "", "", "", "", ""],
       "favorite_victorypose": "",
       "favorite_skydivecontrail": "",
       "favorite_character": "",
@@ -117,6 +127,9 @@
       "favorite_pickaxe": "AthenaPickaxe:DefaultPickaxe",
       "favorite_glider": "AthenaGlider:DefaultGlider",
       "favorite_musicpack": "",
+      "favorite_loadingscreen": "",
+      "banner_icon": "",
+      "banner_color": "",
       "last_applied_loadout": "lawin-loadout",
       "inventory_limit_bonus": 0,
       "daily_rewards": {},

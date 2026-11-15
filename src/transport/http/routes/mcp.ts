@@ -13,6 +13,7 @@ import {
   equipBattleRoyaleCustomization,
   purchaseCatalogOffer,
   setBattleRoyaleBanner,
+  setCosmeticLockerSlot,
 } from "../../../domain/profile/commands";
 import { findCatalogOffer } from "../../../infrastructure/catalog/ItemShop";
 import { getBattlePassRewardTable } from "../../../infrastructure/catalog/BattlePassRewards";
@@ -20,6 +21,24 @@ import { epicError } from "../middleware/error";
 
 export const mcpRouter = Router();
 const profiles = new ProfileRepository();
+
+const bannerTemplateId = (type: string, value: string): string => {
+  const prefix = `${type}:`;
+  return value.toLowerCase().startsWith(prefix.toLowerCase())
+    ? value
+    : `${prefix}${value}`;
+};
+
+const ownsBannerTemplate = (
+  profile: Profile,
+  type: string,
+  value: string
+): boolean => {
+  const templateId = bannerTemplateId(type, value).toLowerCase();
+  return Object.values(profile.items).some(
+    (item) => item.templateId.toLowerCase() === templateId
+  );
+};
 
 const loadOrSeedProfile = async (
   accountId: string,
@@ -169,6 +188,56 @@ mcpRouter.post(
 );
 
 mcpRouter.post(
+  "/fortnite/api/game/v2/profile/:accountId/client/SetCosmeticLockerSlot",
+  requireAuth,
+  async (req: AuthenticatedRequest, res) => {
+    const ctx = await resolveProfile(req, res);
+    if (!ctx) return;
+    if (ctx.profileId !== "athena") {
+      return epicError(
+        res,
+        400,
+        "errors.com.epicgames.fortnite.invalid_profile",
+        "SetCosmeticLockerSlot is only valid on the athena profile",
+        12801
+      );
+    }
+
+    const result = setCosmeticLockerSlot(ctx.profile, req.body);
+    if (!result.changedItemId) {
+      return epicError(
+        res,
+        400,
+        "errors.com.epicgames.fortnite.invalid_request",
+        "The locker slot request is invalid",
+        16027
+      );
+    }
+
+    const saved = await profiles.saveIfRevision(
+      result.changedProfile,
+      ctx.profile.rvn
+    );
+    if (!saved) {
+      return epicError(
+        res,
+        409,
+        "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+        "The athena profile changed. Retry equipping the item.",
+        12813
+      );
+    }
+
+    console.log(
+      `[locker] slot=${req.body?.category} | item=${req.body?.itemToSlot}`
+    );
+    return res.json(
+      deltaUpdate(saved, ctx.profile.rvn, result.profileChanges)
+    );
+  }
+);
+
+mcpRouter.post(
   "/fortnite/api/game/v2/profile/:accountId/client/SetBattleRoyaleBanner",
   requireAuth,
   async (req: AuthenticatedRequest, res) => {
@@ -181,6 +250,41 @@ mcpRouter.post(
         "errors.com.epicgames.fortnite.invalid_profile",
         "SetBattleRoyaleBanner is only valid on the athena profile",
         12801
+      );
+    }
+
+    const bannerIconId = req.body?.homebaseBannerIconId;
+    const bannerColorId = req.body?.homebaseBannerColorId;
+    if (typeof bannerIconId !== "string" || typeof bannerColorId !== "string") {
+      return epicError(
+        res,
+        400,
+        "errors.com.epicgames.fortnite.invalid_request",
+        "Banner icon and color IDs are required",
+        16027
+      );
+    }
+
+    const commonCore = await loadOrSeedProfile(
+      req.account!.accountId,
+      "common_core"
+    );
+    if (!ownsBannerTemplate(commonCore, "HomebaseBannerIcon", bannerIconId)) {
+      return epicError(
+        res,
+        400,
+        "errors.com.epicgames.fortnite.item_not_found",
+        `Banner icon '${bannerIconId}' is not owned`,
+        16006
+      );
+    }
+    if (!ownsBannerTemplate(commonCore, "HomebaseBannerColor", bannerColorId)) {
+      return epicError(
+        res,
+        400,
+        "errors.com.epicgames.fortnite.item_not_found",
+        `Banner color '${bannerColorId}' is not owned`,
+        16006
       );
     }
 
@@ -205,6 +309,92 @@ mcpRouter.post(
 
     console.log(
       `[banner] account=${req.account!.accountId} | icon=${req.body?.homebaseBannerIconId ?? ""} | color=${req.body?.homebaseBannerColorId ?? ""}`
+    );
+    return res.json(
+      deltaUpdate(saved, ctx.profile.rvn, result.profileChanges)
+    );
+  }
+);
+
+mcpRouter.post(
+  "/fortnite/api/game/v2/profile/:accountId/client/SetCosmeticLockerBanner",
+  requireAuth,
+  async (req: AuthenticatedRequest, res) => {
+    const ctx = await resolveProfile(req, res);
+    if (!ctx) return;
+    if (ctx.profileId !== "athena") {
+      return epicError(
+        res,
+        400,
+        "errors.com.epicgames.fortnite.invalid_profile",
+        "SetCosmeticLockerBanner is only valid on the athena profile",
+        12801
+      );
+    }
+
+    const iconId = req.body?.bannerIconTemplateName;
+    const colorId = req.body?.bannerColorTemplateName;
+    const lockerItemId = req.body?.lockerItem;
+    if (
+      typeof iconId !== "string" ||
+      typeof colorId !== "string" ||
+      typeof lockerItemId !== "string" ||
+      ctx.profile.items[lockerItemId]?.templateId !==
+        "CosmeticLocker:cosmeticlocker_athena"
+    ) {
+      return epicError(
+        res,
+        400,
+        "errors.com.epicgames.fortnite.invalid_request",
+        "A valid locker item, banner icon and banner color are required",
+        16027
+      );
+    }
+
+    const commonCore = await loadOrSeedProfile(
+      req.account!.accountId,
+      "common_core"
+    );
+    if (!ownsBannerTemplate(commonCore, "HomebaseBannerIcon", iconId)) {
+      return epicError(
+        res,
+        400,
+        "errors.com.epicgames.fortnite.item_not_found",
+        `Banner icon '${iconId}' is not owned`,
+        16006
+      );
+    }
+    if (!ownsBannerTemplate(commonCore, "HomebaseBannerColor", colorId)) {
+      return epicError(
+        res,
+        400,
+        "errors.com.epicgames.fortnite.item_not_found",
+        `Banner color '${colorId}' is not owned`,
+        16006
+      );
+    }
+
+    const result = setBattleRoyaleBanner(ctx.profile, req.body);
+    if (!result.changedItemId) {
+      return res.json(deltaUpdate(ctx.profile, ctx.profile.rvn, []));
+    }
+
+    const saved = await profiles.saveIfRevision(
+      result.changedProfile,
+      ctx.profile.rvn
+    );
+    if (!saved) {
+      return epicError(
+        res,
+        409,
+        "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+        "The athena profile changed. Retry setting the banner.",
+        12813
+      );
+    }
+
+    console.log(
+      `[banner] account=${req.account!.accountId} | locker=${lockerItemId} | icon=${iconId} | color=${colorId}`
     );
     return res.json(
       deltaUpdate(saved, ctx.profile.rvn, result.profileChanges)

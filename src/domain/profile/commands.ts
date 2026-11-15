@@ -266,36 +266,66 @@ const SLOT_MAP: Record<string, string> = {
   musicpack: "MusicPack",
 };
 
-export const equipBattleRoyaleCustomization = (
-  profile: Profile,
-  body: any
-): McpCommandResult => {
-  const slotName = String(body?.slotName ?? "").trim().toLowerCase();
-  const itemToSlot = String(body?.itemToSlot ?? "");
-  const indexWithinSlot =
-    body?.indexWithinSlot === undefined
-      ? 0
-      : Number(body.indexWithinSlot);
-
-  const targetSlot = SLOT_MAP[slotName];
+const findActiveLockerId = (profile: Profile): string | undefined => {
+  const attributes = profile.stats.attributes;
+  const loadouts = attributes.loadouts;
+  const activeIndex = Number(attributes.active_loadout_index ?? 0);
   if (
-    !targetSlot ||
-    !Number.isSafeInteger(indexWithinSlot) ||
-    indexWithinSlot < 0
+    Array.isArray(loadouts) &&
+    Number.isSafeInteger(activeIndex) &&
+    activeIndex >= 0
   ) {
-    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
+    const activeLockerId = loadouts[activeIndex];
+    if (
+      typeof activeLockerId === "string" &&
+      profile.items[activeLockerId]?.templateId === LOCKER_TEMPLATE
+    ) {
+      return activeLockerId;
+    }
   }
-
-  const items = { ...(profile.items ?? {}) } as Record<string, any>;
-
-  // Encontra o item de locker (CosmeticLocker) do perfil
-  const lockerId = Object.keys(items).find(
-    (id) => items[id]?.templateId === LOCKER_TEMPLATE
+  return Object.keys(profile.items).find(
+    (id) => profile.items[id]?.templateId === LOCKER_TEMPLATE
   );
-  if (!lockerId) {
+};
+
+const findItemIdByTemplate = (
+  profile: Profile,
+  templateId: string
+): string | undefined =>
+  Object.keys(profile.items).find(
+    (id) =>
+      profile.items[id]?.templateId.toLowerCase() === templateId.toLowerCase()
+  );
+
+const applyLockerSlotChange = (
+  profile: Profile,
+  lockerId: string,
+  targetSlot: string,
+  itemToSlot: string,
+  indexWithinSlot: number,
+  variantUpdates?: unknown
+): McpCommandResult => {
+  const isDanceSlot = targetSlot === "Dance";
+  const isWrapSlot = targetSlot === "ItemWrap";
+  const validIndex =
+    (isDanceSlot && indexWithinSlot >= 0 && indexWithinSlot <= 5) ||
+    (isWrapSlot &&
+      ((indexWithinSlot >= 0 && indexWithinSlot <= 7) ||
+        indexWithinSlot === -1)) ||
+    (!isDanceSlot && !isWrapSlot && indexWithinSlot === 0);
+  if (!validIndex || !Number.isSafeInteger(indexWithinSlot)) {
     return { changedItemId: null, changedProfile: profile, profileChanges: [] };
   }
 
+  const inventoryItemId =
+    profile.items[itemToSlot] !== undefined
+      ? itemToSlot
+      : findItemIdByTemplate(profile, itemToSlot);
+  const favoriteItemId = inventoryItemId ?? itemToSlot;
+  const templateId = inventoryItemId
+    ? profile.items[inventoryItemId].templateId
+    : itemToSlot;
+  const items = { ...(profile.items ?? {}) } as Record<string, any>;
   const locker = structuredClone(items[lockerId]);
   const slots = locker?.attributes?.locker_slots_data?.slots ?? {};
   const slot = slots[targetSlot] ?? { items: [""] };
@@ -303,13 +333,24 @@ export const equipBattleRoyaleCustomization = (
   const slotItems: string[] = Array.isArray(slot.items)
     ? [...slot.items]
     : [""];
-  while (slotItems.length <= indexWithinSlot) slotItems.push("");
-
-  slotItems[indexWithinSlot] = itemToSlot;
+  if (isDanceSlot || isWrapSlot) {
+    const minimumSize = isDanceSlot ? 6 : 8;
+    while (slotItems.length < minimumSize) slotItems.push("");
+    if (isWrapSlot && indexWithinSlot === -1) {
+      for (let index = 0; index < minimumSize; index += 1) {
+        slotItems[index] = templateId;
+      }
+    } else {
+      while (slotItems.length <= indexWithinSlot) slotItems.push("");
+      slotItems[indexWithinSlot] = templateId;
+    }
+  } else {
+    slotItems.splice(0, slotItems.length, templateId);
+  }
 
   const updatedSlot = { ...slot, items: slotItems };
-  if (Array.isArray(body?.variantUpdates)) {
-    updatedSlot.activeVariants = body.variantUpdates;
+  if (Array.isArray(variantUpdates)) {
+    updatedSlot.activeVariants = variantUpdates;
   } else if (Array.isArray(slot.activeVariants)) {
     updatedSlot.activeVariants = slot.activeVariants;
   } else if (
@@ -325,64 +366,122 @@ export const equipBattleRoyaleCustomization = (
     updatedSlot.activeVariants = [null];
   }
   slots[targetSlot] = updatedSlot;
-
   locker.attributes.locker_slots_data.slots = slots;
 
-  // Espelha nos stats para o cliente ler o equipado atual
-  const stats = { ...(profile.stats ?? {}) } as any;
-  const attributes = { ...(stats.attributes ?? {}) };
+  const stats = structuredClone(profile.stats);
+  const attributes = stats.attributes;
   attributes.last_applied_loadout = lockerId;
-
-  const favoriteStatBySlot: Record<string, string> = {
-    Character: "favorite_character",
-    Pickaxe: "favorite_pickaxe",
-    Glider: "favorite_glider",
-    SkyDiveContrail: "favorite_skydivecontrail",
-    Backpack: "favorite_backpack",
-    MusicPack: "favorite_musicpack",
+  const favoriteChanges: ProfileChange[] = [];
+  const setFavoriteStat = (name: string, value: unknown): void => {
+    attributes[name] = value;
+    favoriteChanges.push({ changeType: "statModified", name, value });
   };
-  const favoriteStat = favoriteStatBySlot[targetSlot];
-  if (favoriteStat) attributes[favoriteStat] = itemToSlot;
-
-  stats.attributes = attributes;
-
-  items[lockerId] = locker;
-
-  const updated: Profile = {
-    ...profile,
-    items,
-    stats,
-    rvn: profile.rvn + 1,
-    commandRevision: profile.commandRevision + 1,
-    updatedAt: new Date().toISOString(),
-  };
-
-  const profileChanges: ProfileChange[] = [
-    {
-      changeType: "itemAttrChanged",
-      itemId: lockerId,
-      attributeName: "locker_slots_data",
-      attributeValue: locker.attributes.locker_slots_data,
-    },
-    {
-      changeType: "statModified",
-      name: "last_applied_loadout",
-      value: attributes.last_applied_loadout,
-    },
-  ];
-  if (favoriteStat) {
-    profileChanges.push({
-      changeType: "statModified",
-      name: favoriteStat,
-      value: attributes[favoriteStat],
-    });
+  if (isDanceSlot || isWrapSlot) {
+    const favoriteName = isDanceSlot ? "favorite_dance" : "favorite_itemwraps";
+    const favorites = Array.isArray(attributes[favoriteName])
+      ? [...attributes[favoriteName]]
+      : [];
+    while (favorites.length < slotItems.length) {
+      const itemTemplate = slotItems[favorites.length] ?? "";
+      favorites.push(
+        itemTemplate
+          ? findItemIdByTemplate(profile, itemTemplate) ?? itemTemplate
+          : ""
+      );
+    }
+    if (isWrapSlot && indexWithinSlot === -1) {
+      for (let index = 0; index < 8; index += 1) {
+        favorites[index] = favoriteItemId;
+      }
+    } else {
+      favorites[indexWithinSlot] = favoriteItemId;
+    }
+    setFavoriteStat(favoriteName, favorites);
+  } else {
+    setFavoriteStat(`favorite_${targetSlot.toLowerCase()}`, favoriteItemId);
   }
 
+  items[lockerId] = locker;
+  const updated: Profile = { ...profile, items, stats };
+  bumpRevision(updated);
   return {
     changedItemId: lockerId,
     changedProfile: updated,
-    profileChanges,
+    profileChanges: [
+      {
+        changeType: "itemAttrChanged",
+        itemId: lockerId,
+        attributeName: "locker_slots_data",
+        attributeValue: locker.attributes.locker_slots_data,
+      },
+      {
+        changeType: "statModified",
+        name: "last_applied_loadout",
+        value: attributes.last_applied_loadout,
+      },
+      ...favoriteChanges,
+    ],
   };
+};
+
+export const equipBattleRoyaleCustomization = (
+  profile: Profile,
+  body: any
+): McpCommandResult => {
+  const slotName = String(body?.slotName ?? "").trim().toLowerCase();
+  const targetSlot = SLOT_MAP[slotName];
+  const itemToSlot =
+    typeof body?.itemToSlot === "string" ? body.itemToSlot : "";
+  const indexWithinSlot =
+    body?.indexWithinSlot === undefined ? 0 : Number(body.indexWithinSlot);
+  const lockerId = findActiveLockerId(profile);
+  if (
+    !targetSlot ||
+    !lockerId ||
+    !Number.isSafeInteger(indexWithinSlot)
+  ) {
+    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
+  }
+  return applyLockerSlotChange(
+    profile,
+    lockerId,
+    targetSlot,
+    itemToSlot,
+    indexWithinSlot,
+    body?.variantUpdates
+  );
+};
+
+export const setCosmeticLockerSlot = (
+  profile: Profile,
+  body: any
+): McpCommandResult => {
+  const targetSlot =
+    typeof body?.category === "string"
+      ? SLOT_MAP[body.category.trim().toLowerCase()]
+      : undefined;
+  const lockerId = body?.lockerItem;
+  const indexWithinSlot = body?.slotIndex;
+  const itemToSlot =
+    typeof body?.itemToSlot === "string" ? body.itemToSlot : undefined;
+  if (
+    !targetSlot ||
+    typeof lockerId !== "string" ||
+    profile.items[lockerId]?.templateId !== LOCKER_TEMPLATE ||
+    typeof indexWithinSlot !== "number" ||
+    !Number.isSafeInteger(indexWithinSlot) ||
+    itemToSlot === undefined
+  ) {
+    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
+  }
+  return applyLockerSlotChange(
+    profile,
+    lockerId,
+    targetSlot,
+    itemToSlot,
+    indexWithinSlot,
+    body?.variantUpdates
+  );
 };
 
 export const setBattleRoyaleBanner = (
@@ -392,19 +491,29 @@ export const setBattleRoyaleBanner = (
   const bannerIconId =
     typeof body?.homebaseBannerIconId === "string"
       ? body.homebaseBannerIconId
-      : undefined;
+      : typeof body?.bannerIconTemplateName === "string"
+        ? body.bannerIconTemplateName
+        : undefined;
   const bannerColorId =
     typeof body?.homebaseBannerColorId === "string"
       ? body.homebaseBannerColorId
-      : undefined;
+      : typeof body?.bannerColorTemplateName === "string"
+        ? body.bannerColorTemplateName
+        : undefined;
   if (bannerIconId === undefined && bannerColorId === undefined) {
     return { changedItemId: null, changedProfile: profile, profileChanges: [] };
   }
 
   const items = { ...(profile.items ?? {}) } as Record<string, any>;
-  const lockerId = Object.keys(items).find(
-    (id) => items[id]?.templateId === LOCKER_TEMPLATE
-  );
+  const requestedLockerId =
+    typeof body?.lockerItem === "string" ? body.lockerItem : undefined;
+  const lockerId =
+    requestedLockerId &&
+    items[requestedLockerId]?.templateId === LOCKER_TEMPLATE
+      ? requestedLockerId
+      : requestedLockerId
+        ? undefined
+        : findActiveLockerId(profile);
   if (!lockerId) {
     return { changedItemId: null, changedProfile: profile, profileChanges: [] };
   }
@@ -442,12 +551,36 @@ export const setBattleRoyaleBanner = (
     }
   }
 
+  const stats = structuredClone(profile.stats);
+  if (bannerIconId !== undefined) {
+    const value = removePrefix(bannerIconId, "HomebaseBannerIcon:");
+    if (stats.attributes.banner_icon !== value) {
+      stats.attributes.banner_icon = value;
+      changes.push({
+        changeType: "statModified",
+        name: "banner_icon",
+        value,
+      });
+    }
+  }
+  if (bannerColorId !== undefined) {
+    const value = removePrefix(bannerColorId, "HomebaseBannerColor:");
+    if (stats.attributes.banner_color !== value) {
+      stats.attributes.banner_color = value;
+      changes.push({
+        changeType: "statModified",
+        name: "banner_color",
+        value,
+      });
+    }
+  }
+
   if (changes.length === 0) {
     return { changedItemId: null, changedProfile: profile, profileChanges: [] };
   }
 
   items[lockerId] = locker;
-  const updated: Profile = { ...profile, items };
+  const updated: Profile = { ...profile, items, stats };
   bumpRevision(updated);
   return {
     changedItemId: lockerId,
