@@ -253,29 +253,36 @@ const grantBattlePassRewards = (
 
 /** Nome do slot que o cliente envia → chave real em locker_slots_data.slots */
 const SLOT_MAP: Record<string, string> = {
-  Character: "Character",
-  Backpack: "Backpack",
-  Pickaxe: "Pickaxe",
-  Glider: "Glider",
-  Dance: "Dance",
-  Emote: "Dance",
-  ItemWrap: "ItemWrap",
-  LoadingScreen: "LoadingScreen",
-  Contrail: "SkyDiveContrail",
-  SkyDiveContrail: "SkyDiveContrail",
-  MusicPack: "MusicPack",
+  character: "Character",
+  backpack: "Backpack",
+  pickaxe: "Pickaxe",
+  glider: "Glider",
+  dance: "Dance",
+  emote: "Dance",
+  itemwrap: "ItemWrap",
+  loadingscreen: "LoadingScreen",
+  contrail: "SkyDiveContrail",
+  skydivecontrail: "SkyDiveContrail",
+  musicpack: "MusicPack",
 };
 
 export const equipBattleRoyaleCustomization = (
   profile: Profile,
   body: any
 ): McpCommandResult => {
-  const slotName = String(body?.slotName ?? "");
+  const slotName = String(body?.slotName ?? "").trim().toLowerCase();
   const itemToSlot = String(body?.itemToSlot ?? "");
-  const indexWithinSlot = Number(body?.indexWithinSlot ?? 0);
+  const indexWithinSlot =
+    body?.indexWithinSlot === undefined
+      ? 0
+      : Number(body.indexWithinSlot);
 
   const targetSlot = SLOT_MAP[slotName];
-  if (!targetSlot) {
+  if (
+    !targetSlot ||
+    !Number.isSafeInteger(indexWithinSlot) ||
+    indexWithinSlot < 0
+  ) {
     return { changedItemId: null, changedProfile: profile, profileChanges: [] };
   }
 
@@ -300,13 +307,24 @@ export const equipBattleRoyaleCustomization = (
 
   slotItems[indexWithinSlot] = itemToSlot;
 
-  slots[targetSlot] = {
-    ...slot,
-    items: slotItems,
-    activeVariants: Array.isArray(body?.variantUpdates)
-      ? body.variantUpdates
-      : slot.activeVariants ?? [null],
-  };
+  const updatedSlot = { ...slot, items: slotItems };
+  if (Array.isArray(body?.variantUpdates)) {
+    updatedSlot.activeVariants = body.variantUpdates;
+  } else if (Array.isArray(slot.activeVariants)) {
+    updatedSlot.activeVariants = slot.activeVariants;
+  } else if (
+    [
+      "Character",
+      "Backpack",
+      "Pickaxe",
+      "Glider",
+      "SkyDiveContrail",
+      "ItemWrap",
+    ].includes(targetSlot)
+  ) {
+    updatedSlot.activeVariants = [null];
+  }
+  slots[targetSlot] = updatedSlot;
 
   locker.attributes.locker_slots_data.slots = slots;
 
@@ -321,6 +339,7 @@ export const equipBattleRoyaleCustomization = (
     Glider: "favorite_glider",
     SkyDiveContrail: "favorite_skydivecontrail",
     Backpack: "favorite_backpack",
+    MusicPack: "favorite_musicpack",
   };
   const favoriteStat = favoriteStatBySlot[targetSlot];
   if (favoriteStat) attributes[favoriteStat] = itemToSlot;
@@ -363,6 +382,77 @@ export const equipBattleRoyaleCustomization = (
     changedItemId: lockerId,
     changedProfile: updated,
     profileChanges,
+  };
+};
+
+export const setBattleRoyaleBanner = (
+  profile: Profile,
+  body: any
+): McpCommandResult => {
+  const bannerIconId =
+    typeof body?.homebaseBannerIconId === "string"
+      ? body.homebaseBannerIconId
+      : undefined;
+  const bannerColorId =
+    typeof body?.homebaseBannerColorId === "string"
+      ? body.homebaseBannerColorId
+      : undefined;
+  if (bannerIconId === undefined && bannerColorId === undefined) {
+    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
+  }
+
+  const items = { ...(profile.items ?? {}) } as Record<string, any>;
+  const lockerId = Object.keys(items).find(
+    (id) => items[id]?.templateId === LOCKER_TEMPLATE
+  );
+  if (!lockerId) {
+    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
+  }
+
+  const locker = structuredClone(items[lockerId]);
+  const attributes = locker.attributes;
+  const removePrefix = (value: string, prefix: string): string =>
+    value.toLowerCase().startsWith(prefix.toLowerCase())
+      ? value.slice(prefix.length)
+      : value;
+  const changes: ProfileChange[] = [];
+
+  if (bannerIconId !== undefined) {
+    const value = removePrefix(bannerIconId, "HomebaseBannerIcon:");
+    if (attributes.banner_icon_template !== value) {
+      attributes.banner_icon_template = value;
+      changes.push({
+        changeType: "itemAttrChanged",
+        itemId: lockerId,
+        attributeName: "banner_icon_template",
+        attributeValue: value,
+      });
+    }
+  }
+  if (bannerColorId !== undefined) {
+    const value = removePrefix(bannerColorId, "HomebaseBannerColor:");
+    if (attributes.banner_color_template !== value) {
+      attributes.banner_color_template = value;
+      changes.push({
+        changeType: "itemAttrChanged",
+        itemId: lockerId,
+        attributeName: "banner_color_template",
+        attributeValue: value,
+      });
+    }
+  }
+
+  if (changes.length === 0) {
+    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
+  }
+
+  items[lockerId] = locker;
+  const updated: Profile = { ...profile, items };
+  bumpRevision(updated);
+  return {
+    changedItemId: lockerId,
+    changedProfile: updated,
+    profileChanges: changes,
   };
 };
 

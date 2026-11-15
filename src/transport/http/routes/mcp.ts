@@ -12,6 +12,7 @@ import { Profile, bumpRevision } from "../../../domain/profile/Profile";
 import {
   equipBattleRoyaleCustomization,
   purchaseCatalogOffer,
+  setBattleRoyaleBanner,
 } from "../../../domain/profile/commands";
 import { findCatalogOffer } from "../../../infrastructure/catalog/ItemShop";
 import { getBattlePassRewardTable } from "../../../infrastructure/catalog/BattlePassRewards";
@@ -163,6 +164,50 @@ mcpRouter.post(
 
     console.log(
       `[equip] slot=${req.body?.slotName} load=${(t1 - t0).toFixed(1)}ms clone=${(t2 - t1).toFixed(1)}ms save=${(t3 - t2).toFixed(1)}ms | total=${(t3 - t0).toFixed(1)}ms`
+    );
+  }
+);
+
+mcpRouter.post(
+  "/fortnite/api/game/v2/profile/:accountId/client/SetBattleRoyaleBanner",
+  requireAuth,
+  async (req: AuthenticatedRequest, res) => {
+    const ctx = await resolveProfile(req, res);
+    if (!ctx) return;
+    if (ctx.profileId !== "athena") {
+      return epicError(
+        res,
+        400,
+        "errors.com.epicgames.fortnite.invalid_profile",
+        "SetBattleRoyaleBanner is only valid on the athena profile",
+        12801
+      );
+    }
+
+    const result = setBattleRoyaleBanner(ctx.profile, req.body);
+    if (!result.changedItemId) {
+      return res.json(deltaUpdate(ctx.profile, ctx.profile.rvn, []));
+    }
+
+    const saved = await profiles.saveIfRevision(
+      result.changedProfile,
+      ctx.profile.rvn
+    );
+    if (!saved) {
+      return epicError(
+        res,
+        409,
+        "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+        "The athena profile changed. Retry setting the banner.",
+        12813
+      );
+    }
+
+    console.log(
+      `[banner] account=${req.account!.accountId} | icon=${req.body?.homebaseBannerIconId ?? ""} | color=${req.body?.homebaseBannerColorId ?? ""}`
+    );
+    return res.json(
+      deltaUpdate(saved, ctx.profile.rvn, result.profileChanges)
     );
   }
 );
