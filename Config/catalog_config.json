@@ -44,11 +44,21 @@
     "price": 0
   },
   "featured1": {
-    "itemGrants": [],
-    "price": 0
+    "itemGrants": [
+      {
+        "templateId": "AthenaCharacter:CID_009_Athena_Commando_M",
+        "quantity": 1
+      }
+    ],
+    "price": 800
   },
   "featured2": {
-    "itemGrants": [],
-    "price": 0
+    "itemGrants": [
+      {
+        "templateId": "AthenaCharacter:CID_013_Athena_Commando_F",
+        "quantity": 1
+      }
+    ],
+    "price": 800
   }
 }
