@@ -127,6 +127,7 @@ const start = (ws: WebSocket, s: MatchSession): void => {
           // o que ele interpreta como "session expired".
           const sessionPayload = {
             id: s.sessionId,
+            sessionKey: uuid().replace(/-/g, "").toUpperCase(),
             ownerId: s.accountId,
             ownerName: "Player",
             serverName: `Ghost ${s.playlist}`,
@@ -140,7 +141,7 @@ const start = (ws: WebSocket, s: MatchSession): void => {
             openPrivatePlayers: 0,
             allowJoinInProgress: false,
             shouldAdvertise: false,
-            isDedicated: true,
+            isDedicated: false,
             useCertificateAuth: false,
             allowCrossPlatformPlay: true,
             numPublicConnections: 100,

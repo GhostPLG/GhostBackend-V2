@@ -165,7 +165,7 @@ matchmakingRouter.get(
 
     res.json({
       serviceUrl,
-      ticketType: "MINI",
+      ticketType: "mms-player",
       ticketId,
       payload: payloadObj,
       signature: signTicket(ticketId, accountId),
@@ -205,7 +205,64 @@ matchmakingRouter.get(
     if ((req as any).account) return next();
     return requireAuth(req as any, res, next);
   },
-  (req: AuthenticatedRequest, res) => { /* handler */ }
+  (req: AuthenticatedRequest, res) => {
+    const session = SESSIONS.get(req.params.sessionId);
+
+    if (!session) {
+      return res.status(404).json({
+        errorCode: "errors.com.epicgames.common.not_found",
+        errorMessage: `Session ${req.params.sessionId} not found`,
+        numericErrorCode: 1004,
+        originatingService: "any",
+        intent: "prod",
+      });
+    }
+
+    const players = session.players;
+    const playerCount = Array.isArray(players) ? players.length : 0;
+
+    res.json({
+      id: session.id,
+      ownerId: session.ownerId,
+      ownerName: session.ownerName,
+      serverName: session.serverName,
+      serverAddress: session.serverAddress,
+      serverPort: session.serverPort,
+      maxPublicPlayers: session.maxPublicPlayers,
+      openPublicPlayers: session.openPublicPlayers,
+      maxPrivatePlayers: session.maxPrivatePlayers,
+      openPrivatePlayers: session.openPrivatePlayers,
+      attributes: {
+        REGION_s: session.region,
+        GAMEMODE_s: "FORTATHENA",
+        ALLOWBROADCASTING_b: true,
+        SUBREGION_s: session.region,
+        DCID_s: session.id,
+        tenant_s: "Fortnite",
+        MATCHMAKINGPOOL_s: "Any",
+        STORMSHIELDDEFENSETYPE_i: 0,
+        HOTFIXVERSION_i: 0,
+        PLAYLISTNAME_s: normalizePlaylist(session.playlist),
+        SESSIONKEY_s: session.sessionKey,
+        TENANT_s: "Fortnite",
+        BEACONPORT_i: 15009,
+      },
+      publicPlayers: [],
+      privatePlayers: [],
+      totalPlayers: playerCount,
+      allowJoinInProgress: session.allowJoinInProgress,
+      shouldAdvertise: session.shouldAdvertise,
+      isDedicated: session.isDedicated,
+      usesStats: false,
+      allowInvites: false,
+      usesPresence: false,
+      allowJoinViaPresence: true,
+      allowJoinViaPresenceFriendsOnly: false,
+      buildUniqueId: req.cookies?.currentbuildUniqueId ?? "0",
+      lastUpdated: session.createdAt ?? new Date().toISOString(),
+      started: session.started,
+    });
+  }
 );
 
 // ---------------------------------------------------------------------------
@@ -232,6 +289,27 @@ matchmakingRouter.post(
       `[mm] join aceito | session=${req.params.sessionId} | ${s.serverAddress}:${s.serverPort}`
     );
     // 6.31 espera 204 sem corpo aqui
+    res.status(204).end();
+  }
+);
+
+matchmakingRouter.post(
+  "/fortnite/api/matchmaking/session/:sessionId/players",
+  requireAuth,
+  (req: AuthenticatedRequest, res) => {
+    const session = SESSIONS.get(req.params.sessionId);
+
+    if (!session) {
+      return res.status(404).json({
+        errorCode: "errors.com.epicgames.common.not_found",
+        errorMessage: `Session ${req.params.sessionId} not found`,
+        numericErrorCode: 1004,
+        originatingService: "any",
+        intent: "prod",
+      });
+    }
+
+    console.log(`[mm] players atualizado | session=${req.params.sessionId}`);
     res.status(204).end();
   }
 );
