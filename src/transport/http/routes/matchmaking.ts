@@ -31,6 +31,7 @@ const LAST_CONTEXT = new Map<string, { playlist: string; region: string }>();
 // TTL para tickets (1 hora) e sessões (2 horas)
 const TICKET_TTL = 3600_000; // 1 hora
 const SESSION_TTL = 7200_000; // 2 horas
+const WS_TICKET_BIND_TTL = 5 * 60_000;
 
 /** Limpa tickets expirados */
 const cleanupTickets = (): void => {
@@ -95,18 +96,40 @@ const normalizePlaylist = (p?: string): string => {
   return map[p] ?? p;
 };
 
-/** Retorna o accountId do ticket mais recente — o cliente não manda id no WS */
-export const getMostRecentAccountId = (): string | undefined => {
-  let best: { accountId: string; createdAt: number } | undefined;
-  for (const t of TICKETS.values()) {
-    if (!best || t.createdAt > best.createdAt) best = t;
+/** Associa um WebSocket ao ticket pendente mais antigo, sem reutilizar outra conta. */
+export const consumePendingTicket = (
+  accountId?: string
+): TicketRecord | undefined => {
+  const now = Date.now();
+  let selectedId: string | undefined;
+  let selectedTicket: TicketRecord | undefined;
+
+  for (const [ticketId, ticket] of TICKETS.entries()) {
+    if (now - ticket.createdAt > WS_TICKET_BIND_TTL) {
+      TICKETS.delete(ticketId);
+      continue;
+    }
+    if (accountId && ticket.accountId !== accountId) continue;
+    if (!selectedTicket || ticket.createdAt < selectedTicket.createdAt) {
+      selectedId = ticketId;
+      selectedTicket = ticket;
+    }
   }
-  return best?.accountId;
+
+  if (selectedId) TICKETS.delete(selectedId);
+  return selectedTicket;
 };
 
 // ---------------------------------------------------------------------------
 // Exports usados pelo matchmaker.ts
 // ---------------------------------------------------------------------------
+export const registerTicket = (
+  ticketId: string,
+  ticket: TicketRecord
+): void => {
+  TICKETS.set(ticketId, ticket);
+};
+
 export const registerSession = (session: Record<string, any>): void => {
   SESSIONS.set(session.id, session);
   console.log(`[mm] registerSession ${session.id} | total=${SESSIONS.size}`);
@@ -138,7 +161,7 @@ matchmakingRouter.get(
     const playlist = parts[3] || "playlist_defaultsolo";
 
     const ticketId = uuid().replace(/-/g, "");
-    TICKETS.set(ticketId, {
+    registerTicket(ticketId, {
       accountId,
       bucketId,
       region,

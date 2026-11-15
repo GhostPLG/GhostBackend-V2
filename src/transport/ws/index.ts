@@ -2,7 +2,10 @@ import http from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import jwt from "jsonwebtoken";
 import { handleMatchmaker } from "./matchmaker";
-import { getLastContext, getMostRecentAccountId } from "../http/routes/matchmaking";
+import {
+  consumePendingTicket,
+  getLastContext,
+} from "../http/routes/matchmaking";
 import { env } from "../../bootstrap/env";
 
 /** Extrai query params de um req.url possivelmente malformado como "//" */
@@ -137,14 +140,21 @@ export const attachWebSocket = (server: http.Server): void => {
         undefined;
     }
 
-    if (!accountId) {
-      accountId = getMostRecentAccountId();
+    const pendingTicket = consumePendingTicket(accountId);
+    if (!accountId && pendingTicket) {
+      accountId = pendingTicket.accountId;
     }
 
     const ctx = accountId ? getLastContext(accountId) : undefined;
-    if (ctx) {
+    if (pendingTicket) {
+      playlist = pendingTicket.playlist;
+      region = pendingTicket.region;
+    } else if (ctx) {
       playlist = ctx.playlist;
       region = ctx.region;
+    }
+    if (!accountId) {
+      console.log("[ws] nenhuma identidade/ticket pendente — usando account=unknown");
     }
 
     ws.on("close", () => {
