@@ -14,6 +14,7 @@ import {
   purchaseCatalogOffer,
 } from "../../../domain/profile/commands";
 import { findCatalogOffer } from "../../../infrastructure/catalog/ItemShop";
+import { getBattlePassRewardTable } from "../../../infrastructure/catalog/BattlePassRewards";
 import { epicError } from "../middleware/error";
 
 export const mcpRouter = Router();
@@ -249,11 +250,16 @@ mcpRouter.post(
         req.account!.accountId,
         "athena"
       );
+      const rewardTable =
+        offer.type === "item"
+          ? undefined
+          : getBattlePassRewardTable(offer.season);
       const result = purchaseCatalogOffer(
         athena,
         commonCore,
         offer,
-        purchaseQuantity
+        purchaseQuantity,
+        rewardTable
       );
       if (!result.ok) {
         const messages = {
@@ -271,6 +277,11 @@ mcpRouter.post(
             "errors.com.epicgames.modules.gamesubcatalog.purchase_not_allowed",
             "The purchase would exceed the maximum Battle Pass level",
             28004,
+          ],
+          battle_pass_rewards_unavailable: [
+            "errors.com.epicgames.fortnite.purchase_failed",
+            "The Battle Pass reward configuration does not match this offer",
+            12800,
           ],
           invalid_purchase_quantity: [
             "errors.com.epicgames.fortnite.invalid_request",

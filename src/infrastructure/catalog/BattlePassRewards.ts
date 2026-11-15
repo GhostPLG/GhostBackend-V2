@@ -1,0 +1,88 @@
+import fs from "fs";
+import path from "path";
+import type {
+  BattlePassRewardTable,
+  BattlePassRewardTier,
+} from "../../domain/profile/commands";
+
+const configPath = (season: number) =>
+  path.join(
+    __dirname,
+    "..",
+    "..",
+    "..",
+    "Config",
+    `battlepass_season${season}.json`
+  );
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const validateRewardTiers = (
+  value: unknown,
+  name: string
+): BattlePassRewardTier[] => {
+  if (!Array.isArray(value) || value.length !== 100) {
+    throw new Error(`${name} must contain exactly 100 level entries`);
+  }
+
+  return value.map((tier, index) => {
+    if (!isRecord(tier)) {
+      throw new Error(`${name}[${index}] must be an object`);
+    }
+
+    const rewards: BattlePassRewardTier = {};
+    for (const [templateId, quantity] of Object.entries(tier)) {
+      if (
+        templateId.length === 0 ||
+        typeof quantity !== "number" ||
+        !Number.isSafeInteger(quantity) ||
+        quantity <= 0
+      ) {
+        throw new Error(
+          `Invalid reward at ${name}[${index}].${templateId}`
+        );
+      }
+      rewards[templateId] = quantity;
+    }
+    return rewards;
+  });
+};
+
+export const getBattlePassRewardTable = (
+  season: number
+): BattlePassRewardTable => {
+  if (!Number.isSafeInteger(season) || season < 1) {
+    throw new Error(`Invalid Battle Pass season: ${season}`);
+  }
+  const filePath = configPath(season);
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Missing Battle Pass reward configuration for season ${season}`);
+  }
+
+  const parsed: unknown = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+  if (!isRecord(parsed)) {
+    throw new Error(`Battle Pass reward configuration for season ${season} must be an object`);
+  }
+
+  const battleBundleOfferId = parsed.battleBundleOfferId;
+  const battlePassOfferId = parsed.battlePassOfferId;
+  const tierOfferId = parsed.tierOfferId;
+  if (typeof battleBundleOfferId !== "string" || !battleBundleOfferId) {
+    throw new Error("Invalid battleBundleOfferId in Battle Pass reward configuration");
+  }
+  if (typeof battlePassOfferId !== "string" || !battlePassOfferId) {
+    throw new Error("Invalid battlePassOfferId in Battle Pass reward configuration");
+  }
+  if (typeof tierOfferId !== "string" || !tierOfferId) {
+    throw new Error("Invalid tierOfferId in Battle Pass reward configuration");
+  }
+
+  return {
+    battleBundleOfferId,
+    battlePassOfferId,
+    tierOfferId,
+    paidRewards: validateRewardTiers(parsed.paidRewards, "paidRewards"),
+    freeRewards: validateRewardTiers(parsed.freeRewards, "freeRewards"),
+  };
+};

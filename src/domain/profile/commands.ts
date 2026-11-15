@@ -7,6 +7,16 @@ export interface McpCommandResult {
   profileChanges: ProfileChange[];
 }
 
+export type BattlePassRewardTier = Record<string, number>;
+
+export interface BattlePassRewardTable {
+  battleBundleOfferId: string;
+  battlePassOfferId: string;
+  tierOfferId: string;
+  paidRewards: BattlePassRewardTier[];
+  freeRewards: BattlePassRewardTier[];
+}
+
 export type CatalogPurchaseResult =
   | {
       ok: true;
@@ -22,6 +32,7 @@ export type CatalogPurchaseResult =
         | "item_already_owned"
         | "battle_pass_already_owned"
         | "battle_pass_tier_limit"
+        | "battle_pass_rewards_unavailable"
         | "invalid_purchase_quantity"
         | "currency_missing"
         | "insufficient_funds";
@@ -29,6 +40,8 @@ export type CatalogPurchaseResult =
 
 const LOCKER_TEMPLATE = "CosmeticLocker:cosmeticlocker_athena";
 const MTX_CURRENCY_TEMPLATE = "Currency:MtxPurchased";
+const MTX_GIVEAWAY_TEMPLATE = "Currency:mtxgiveaway";
+const REWARD_CLAIMS_ATTRIBUTE = "battle_pass_rewards_granted";
 
 type CatalogOffer =
   | {
@@ -49,6 +62,194 @@ type CatalogOffer =
       price: number;
       season: number;
     };
+
+interface BattlePassGrantResult {
+  athenaChanges: ProfileChange[];
+  commonCoreChanges: ProfileChange[];
+  paidLoot: Array<Record<string, unknown>>;
+}
+
+const setQuantityChange = (
+  changes: ProfileChange[],
+  itemId: string,
+  quantity: number
+): void => {
+  const existingChange = changes.find(
+    (change) =>
+      change.changeType === "itemQuantityChanged" &&
+      change.itemId === itemId
+  );
+  if (existingChange) {
+    existingChange.quantity = quantity;
+    return;
+  }
+  changes.push({ changeType: "itemQuantityChanged", itemId, quantity });
+};
+
+const setStatChange = (
+  changes: ProfileChange[],
+  name: string,
+  value: unknown
+): void => {
+  const existingChange = changes.find(
+    (change) => change.changeType === "statModified" && change.name === name
+  );
+  if (existingChange) {
+    existingChange.value = value;
+    return;
+  }
+  changes.push({ changeType: "statModified", name, value });
+};
+
+const grantBattlePassRewards = (
+  athena: Profile,
+  commonCore: Profile,
+  table: BattlePassRewardTable,
+  season: number,
+  throughLevel: number
+): BattlePassGrantResult => {
+  const athenaChanges: ProfileChange[] = [];
+  const commonCoreChanges: ProfileChange[] = [];
+  const paidLoot: Array<Record<string, unknown>> = [];
+  const attributes = athena.stats.attributes;
+  const claims = Array.isArray(attributes[REWARD_CLAIMS_ATTRIBUTE])
+    ? attributes[REWARD_CLAIMS_ATTRIBUTE].filter(
+        (claim): claim is string => typeof claim === "string"
+      )
+    : [];
+  const claimed = new Set(claims);
+  const bookPurchased = attributes.book_purchased === true;
+  const tracks: Array<{
+    name: "free" | "paid";
+    tiers: BattlePassRewardTier[];
+  }> = [{ name: "free", tiers: table.freeRewards }];
+  if (bookPurchased) {
+    tracks.push({ name: "paid", tiers: table.paidRewards });
+  }
+
+  const grantItem = (
+    templateId: string,
+    quantity: number,
+    track: "free" | "paid"
+  ): void => {
+    const boostStat =
+      templateId.toLowerCase() === "token:athenaseasonxpboost"
+        ? "season_match_boost"
+        : templateId.toLowerCase() === "token:athenaseasonfriendxpboost"
+          ? "season_friend_match_boost"
+          : undefined;
+    if (boostStat) {
+      const currentBoost = Number(attributes[boostStat] ?? 0);
+      if (
+        !Number.isSafeInteger(currentBoost) ||
+        currentBoost < 0 ||
+        !Number.isSafeInteger(currentBoost + quantity)
+      ) {
+        throw new Error(`Invalid Battle Pass boost stat: ${boostStat}`);
+      }
+      attributes[boostStat] = currentBoost + quantity;
+      setStatChange(athenaChanges, boostStat, attributes[boostStat]);
+      return;
+    }
+
+    const isMtxReward =
+      templateId.toLowerCase() === MTX_GIVEAWAY_TEMPLATE.toLowerCase();
+    const isHomebaseBanner = templateId
+      .toLowerCase()
+      .startsWith("homebasebannericon:");
+    const targetProfile = isMtxReward || isHomebaseBanner ? commonCore : athena;
+    const targetChanges =
+      targetProfile === commonCore ? commonCoreChanges : athenaChanges;
+    const existingId = Object.keys(targetProfile.items).find(
+      (id) =>
+        targetProfile.items[id].templateId.toLowerCase() ===
+        (isMtxReward ? MTX_CURRENCY_TEMPLATE : templateId).toLowerCase()
+    );
+
+    if (isMtxReward) {
+      if (!existingId) {
+        throw new Error("Cannot grant V-Bucks without a common_core currency item");
+      }
+      const currency = targetProfile.items[existingId];
+      currency.quantity += quantity;
+      setQuantityChange(targetChanges, existingId, currency.quantity);
+      (track === "paid" ? paidLoot : []).push({
+        itemType: templateId,
+        itemGuid: existingId,
+        itemProfile: "common_core",
+        quantity,
+      });
+      return;
+    }
+
+    const stackable =
+      templateId.toLowerCase().startsWith("token:") ||
+      templateId.toLowerCase().startsWith("accountresource:");
+    if (existingId) {
+      if (!stackable) return;
+      const existingItem = targetProfile.items[existingId];
+      existingItem.quantity += quantity;
+      setQuantityChange(targetChanges, existingId, existingItem.quantity);
+      (track === "paid" ? paidLoot : []).push({
+        itemType: templateId,
+        itemGuid: existingId,
+        itemProfile: targetProfile.profileId,
+        quantity,
+      });
+      return;
+    }
+
+    const item = {
+      templateId,
+      attributes: {
+        max_level_bonus: 0,
+        level: 1,
+        item_seen: false,
+        xp: 0,
+        variants: [],
+        favorite: false,
+      },
+      quantity,
+    };
+    targetProfile.items[templateId] = item;
+    targetChanges.push({
+      changeType: "itemAdded",
+      itemId: templateId,
+      item,
+    });
+    (track === "paid" ? paidLoot : []).push({
+      itemType: templateId,
+      itemGuid: templateId,
+      itemProfile: targetProfile.profileId,
+      quantity,
+    });
+  };
+
+  for (const track of tracks) {
+    for (let level = 1; level <= throughLevel; level += 1) {
+      const claimKey = `${season}:${track.name}:${level}`;
+      if (claimed.has(claimKey)) continue;
+      const tier = track.tiers[level - 1];
+      if (!tier) {
+        throw new Error(`Missing ${track.name} Battle Pass rewards for level ${level}`);
+      }
+      for (const [templateId, quantity] of Object.entries(tier)) {
+        grantItem(templateId, quantity, track.name);
+      }
+      claims.push(claimKey);
+      claimed.add(claimKey);
+    }
+  }
+
+  attributes[REWARD_CLAIMS_ATTRIBUTE] = claims;
+  athenaChanges.push({
+    changeType: "statModified",
+    name: REWARD_CLAIMS_ATTRIBUTE,
+    value: claims,
+  });
+
+  return { athenaChanges, commonCoreChanges, paidLoot };
+};
 
 /** Nome do slot que o cliente envia → chave real em locker_slots_data.slots */
 const SLOT_MAP: Record<string, string> = {
@@ -169,7 +370,8 @@ export const purchaseCatalogOffer = (
   athenaProfile: Profile,
   commonCoreProfile: Profile,
   offer: CatalogOffer,
-  purchaseQuantity = 1
+  purchaseQuantity = 1,
+  rewardTable?: BattlePassRewardTable
 ): CatalogPurchaseResult => {
   if (
     !Number.isSafeInteger(purchaseQuantity) ||
@@ -177,6 +379,18 @@ export const purchaseCatalogOffer = (
     (offer.type !== "battle_pass_tier" && purchaseQuantity !== 1)
   ) {
     return { ok: false, reason: "invalid_purchase_quantity" };
+  }
+
+  if (
+    offer.type !== "item" &&
+    (!rewardTable ||
+      (offer.type === "battle_pass" &&
+        offer.offerId !== rewardTable.battleBundleOfferId &&
+        offer.offerId !== rewardTable.battlePassOfferId) ||
+      (offer.type === "battle_pass_tier" &&
+        offer.offerId !== rewardTable.tierOfferId))
+  ) {
+    return { ok: false, reason: "battle_pass_rewards_unavailable" };
   }
 
   if (offer.type === "item") {
@@ -243,6 +457,7 @@ export const purchaseCatalogOffer = (
   const updatedCommonCore = structuredClone(commonCoreProfile);
   const athenaChanges: ProfileChange[] = [];
   const commonCoreChanges: ProfileChange[] = [];
+  let paidLoot: Array<Record<string, unknown>> = [];
 
   if (offer.type === "battle_pass") {
     const attributes = updatedAthena.stats.attributes;
@@ -290,6 +505,19 @@ export const purchaseCatalogOffer = (
         value: attributes.book_level,
       });
     }
+
+    const rewardResult = grantBattlePassRewards(
+      updatedAthena,
+      updatedCommonCore,
+      rewardTable!,
+      offer.season,
+      Number(attributes.book_level) || 1
+    );
+    athenaChanges.push(...rewardResult.athenaChanges);
+    commonCoreChanges.push(...rewardResult.commonCoreChanges);
+    paidLoot = rewardResult.paidLoot;
+    const purchaseRecord = purchasedOffers[purchasedOffers.length - 1];
+    purchaseRecord.lootResult = paidLoot;
 
     const tokenTemplateId = `Token:athena_s${offer.season}_nobattlebundleoption_token`;
     const existingTokenId = Object.keys(updatedCommonCore.items).find(
@@ -352,6 +580,16 @@ export const purchaseCatalogOffer = (
         value: purchasedTierOffers,
       }
     );
+
+    const rewardResult = grantBattlePassRewards(
+      updatedAthena,
+      updatedCommonCore,
+      rewardTable!,
+      offer.season,
+      Number(attributes.book_level)
+    );
+    athenaChanges.push(...rewardResult.athenaChanges);
+    commonCoreChanges.push(...rewardResult.commonCoreChanges);
   } else {
     for (const grant of offer.itemGrants) {
       const item = {
@@ -377,12 +615,14 @@ export const purchaseCatalogOffer = (
 
   if (totalPrice > 0) {
     updatedCommonCore.items[currencyItemId].quantity =
-      currentBalance - totalPrice;
-    commonCoreChanges.push({
-      changeType: "itemQuantityChanged",
-      itemId: currencyItemId,
-      quantity: updatedCommonCore.items[currencyItemId].quantity,
-    });
+      updatedCommonCore.items[currencyItemId].quantity - totalPrice;
+    setQuantityChange(
+      commonCoreChanges,
+      currencyItemId,
+      updatedCommonCore.items[currencyItemId].quantity
+    );
+    bumpRevision(updatedCommonCore);
+  } else if (commonCoreChanges.length > 0) {
     bumpRevision(updatedCommonCore);
   }
 
