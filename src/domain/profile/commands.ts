@@ -600,34 +600,40 @@ const applyLockerSlotChange = (
         );
         const existingVariant =
           variantIndex < 0 ? undefined : cosmeticVariants[variantIndex];
-        if (!isRecord(existingVariant)) {
-          return {
-            changedItemId: null,
-            changedProfile: profile,
-            profileChanges: [],
-          };
-        }
-
-        const ownedVariants = Array.isArray(existingVariant.owned)
-          ? existingVariant.owned.filter(
+        const currentVariant = isRecord(existingVariant)
+          ? existingVariant
+          : undefined;
+        const ownedVariants = Array.isArray(currentVariant?.owned)
+          ? currentVariant.owned.filter(
               (variant): variant is string => typeof variant === "string"
             )
           : [];
-        if (
-          existingVariant.active !== active &&
-          !ownedVariants.includes(active)
-        ) {
+        const activeIsOwned = ownedVariants.some(
+          (variant) => variant.toLowerCase() === active.toLowerCase()
+        );
+        if (ownedVariants.length > 0 && !activeIsOwned) {
           return {
             changedItemId: null,
             changedProfile: profile,
             profileChanges: [],
           };
         }
-        if (existingVariant.active !== active) {
-          cosmeticVariants[variantIndex] = {
-            ...existingVariant,
-            active,
-          };
+        const updatedOwned = activeIsOwned
+          ? ownedVariants
+          : [...ownedVariants, active];
+        const updatedVariant = {
+          ...currentVariant,
+          channel,
+          active,
+          owned: updatedOwned,
+        };
+        if (
+          !currentVariant ||
+          currentVariant.active !== active ||
+          !activeIsOwned
+        ) {
+          if (variantIndex < 0) cosmeticVariants.push(updatedVariant);
+          else cosmeticVariants[variantIndex] = updatedVariant;
           variantsChanged = true;
         }
       }
