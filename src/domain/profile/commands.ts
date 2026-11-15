@@ -4,6 +4,7 @@ import { Profile, ProfileChange, bumpRevision } from "./Profile";
 export interface McpCommandResult {
   changedItemId: string | null;
   changedProfile: Profile;
+  profileChanges: ProfileChange[];
 }
 
 export type CatalogPurchaseResult =
@@ -54,7 +55,7 @@ export const equipBattleRoyaleCustomization = (
 
   const targetSlot = SLOT_MAP[slotName];
   if (!targetSlot) {
-    return { changedItemId: null, changedProfile: profile };
+    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
   }
 
   const items = { ...(profile.items ?? {}) } as Record<string, any>;
@@ -64,7 +65,7 @@ export const equipBattleRoyaleCustomization = (
     (id) => items[id]?.templateId === LOCKER_TEMPLATE
   );
   if (!lockerId) {
-    return { changedItemId: null, changedProfile: profile };
+    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
   }
 
   const locker = structuredClone(items[lockerId]);
@@ -93,23 +94,15 @@ export const equipBattleRoyaleCustomization = (
   const attributes = { ...(stats.attributes ?? {}) };
   attributes.last_applied_loadout = lockerId;
 
-  switch (targetSlot) {
-    case "Character":
-      attributes.favorite_character = itemToSlot;
-      break;
-    case "Pickaxe":
-      attributes.favorite_pickaxe = itemToSlot;
-      break;
-    case "Glider":
-      attributes.favorite_glider = itemToSlot;
-      break;
-    case "SkyDiveContrail":
-      attributes.favorite_skydivecontrail = itemToSlot;
-      break;
-    case "Backpack":
-      attributes.favorite_backpack = itemToSlot;
-      break;
-  }
+  const favoriteStatBySlot: Record<string, string> = {
+    Character: "favorite_character",
+    Pickaxe: "favorite_pickaxe",
+    Glider: "favorite_glider",
+    SkyDiveContrail: "favorite_skydivecontrail",
+    Backpack: "favorite_backpack",
+  };
+  const favoriteStat = favoriteStatBySlot[targetSlot];
+  if (favoriteStat) attributes[favoriteStat] = itemToSlot;
 
   stats.attributes = attributes;
 
@@ -124,7 +117,32 @@ export const equipBattleRoyaleCustomization = (
     updatedAt: new Date().toISOString(),
   };
 
-  return { changedItemId: lockerId, changedProfile: updated };
+  const profileChanges: ProfileChange[] = [
+    {
+      changeType: "itemAttrChanged",
+      itemId: lockerId,
+      attributeName: "locker_slots_data",
+      attributeValue: locker.attributes.locker_slots_data,
+    },
+    {
+      changeType: "statModified",
+      name: "last_applied_loadout",
+      value: attributes.last_applied_loadout,
+    },
+  ];
+  if (favoriteStat) {
+    profileChanges.push({
+      changeType: "statModified",
+      name: favoriteStat,
+      value: attributes[favoriteStat],
+    });
+  }
+
+  return {
+    changedItemId: lockerId,
+    changedProfile: updated,
+    profileChanges,
+  };
 };
 
 export const purchaseCatalogOffer = (

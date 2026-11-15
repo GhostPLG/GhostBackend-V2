@@ -108,16 +108,7 @@ mcpRouter.post(
     }
 
     res.json(
-      deltaUpdate(saved, ctx.profile.rvn, [
-        {
-          changeType: "itemAttrChanged",
-          itemId: result.changedItemId,
-          attributeName: "locker_slots_data",
-          attributeValue:
-            saved.items[result.changedItemId].attributes
-              .locker_slots_data,
-        },
-      ])
+      deltaUpdate(saved, ctx.profile.rvn, result.profileChanges)
     );
 
     console.log(
