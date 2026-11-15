@@ -14,6 +14,7 @@ import {
   markItemsSeen,
   purchaseCatalogOffer,
   reconcileBattlePassRewards,
+  removeGiftBox,
   setBattleRoyaleBanner,
   setCosmeticLockerSlot,
 } from "../../../domain/profile/commands";
@@ -482,6 +483,40 @@ mcpRouter.post(
 );
 
 mcpRouter.post(
+  "/fortnite/api/game/v2/profile/:accountId/client/RemoveGiftBox",
+  requireAuth,
+  async (req: AuthenticatedRequest, res, next: NextFunction) => {
+    try {
+      const ctx = await resolveProfile(req, res);
+      if (!ctx) return;
+      const result = removeGiftBox(ctx.profile, req.body);
+      if (!result.changedItemId) {
+        return res.json(deltaUpdate(ctx.profile, ctx.profile.rvn, []));
+      }
+
+      const saved = await profiles.saveIfRevision(
+        result.changedProfile,
+        ctx.profile.rvn
+      );
+      if (!saved) {
+        return epicError(
+          res,
+          409,
+          "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+          "The profile changed. Retry removing the gift box.",
+          12813
+        );
+      }
+      return res.json(
+        deltaUpdate(saved, ctx.profile.rvn, result.profileChanges)
+      );
+    } catch (error) {
+      return next(error);
+    }
+  }
+);
+
+mcpRouter.post(
   "/fortnite/api/game/v2/profile/:accountId/client/PurchaseCatalogEntry",
   requireAuth,
   async (req: AuthenticatedRequest, res, next: NextFunction) => {
@@ -672,11 +707,20 @@ mcpRouter.post(
         );
       }
 
-      const response = deltaUpdate(
-        savedCommonCore,
-        commonCore.rvn,
-        result.commonCoreChanges
-      );
+      const response = {
+        ...deltaUpdate(
+          savedCommonCore,
+          commonCore.rvn,
+          result.commonCoreChanges
+        ),
+        notifications: [
+          {
+            type: "CatalogPurchase",
+            primary: true,
+            lootResult: { items: result.lootResult },
+          },
+        ],
+      };
       response.multiUpdate = [
         {
           profileRevision: savedAthena.rvn,

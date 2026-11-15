@@ -5,6 +5,7 @@ import {
   bumpRevision,
   emptyProfile,
 } from "./Profile";
+import { v4 as uuid } from "uuid";
 
 export interface McpCommandResult {
   changedItemId: string | null;
@@ -31,6 +32,7 @@ export type CatalogPurchaseResult =
       athenaChanges: ProfileChange[];
       commonCoreChanges: ProfileChange[];
       price: number;
+      lootResult: Array<Record<string, unknown>>;
     }
   | {
       ok: false;
@@ -960,6 +962,34 @@ export const markItemsSeen = (
   };
 };
 
+export const removeGiftBox = (
+  profile: Profile,
+  body: unknown
+): McpCommandResult => {
+  const giftBoxItemId =
+    isRecord(body) && typeof body.giftBoxItemId === "string"
+      ? body.giftBoxItemId
+      : undefined;
+  const giftBox = giftBoxItemId
+    ? profile.items[giftBoxItemId]
+    : undefined;
+  if (
+    !giftBoxItemId ||
+    !giftBox?.templateId.toLowerCase().startsWith("giftbox:")
+  ) {
+    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
+  }
+
+  const updated = structuredClone(profile);
+  delete updated.items[giftBoxItemId];
+  bumpRevision(updated);
+  return {
+    changedItemId: giftBoxItemId,
+    changedProfile: updated,
+    profileChanges: [{ changeType: "itemRemoved", itemId: giftBoxItemId }],
+  };
+};
+
 export const purchaseCatalogOffer = (
   athenaProfile: Profile,
   commonCoreProfile: Profile,
@@ -1113,6 +1143,23 @@ export const purchaseCatalogOffer = (
     const purchaseRecord = purchasedOffers[purchasedOffers.length - 1];
     purchaseRecord.lootResult = paidLoot;
 
+    const giftBoxId = uuid().replace(/-/g, "");
+    const giftBox = {
+      templateId: "Giftbox:GB_BattlePassPurchased",
+      attributes: {
+        max_level_bonus: 0,
+        fromAccountId: "",
+        lootList: paidLoot,
+      },
+      quantity: 1,
+    };
+    updatedCommonCore.items[giftBoxId] = giftBox;
+    commonCoreChanges.push({
+      changeType: "itemAdded",
+      itemId: giftBoxId,
+      item: giftBox,
+    });
+
     const tokenTemplateId = `Token:athena_s${offer.season}_nobattlebundleoption_token`;
     const existingTokenId = Object.keys(updatedCommonCore.items).find(
       (id) =>
@@ -1184,6 +1231,7 @@ export const purchaseCatalogOffer = (
     );
     athenaChanges.push(...rewardResult.athenaChanges);
     commonCoreChanges.push(...rewardResult.commonCoreChanges);
+    paidLoot = rewardResult.paidLoot;
   } else {
     for (const grant of offer.itemGrants) {
       const item = {
@@ -1203,6 +1251,12 @@ export const purchaseCatalogOffer = (
         changeType: "itemAdded",
         itemId: grant.templateId,
         item,
+      });
+      paidLoot.push({
+        itemType: grant.templateId,
+        itemGuid: grant.templateId,
+        itemProfile: "athena",
+        quantity: grant.quantity,
       });
     }
   }
@@ -1228,5 +1282,6 @@ export const purchaseCatalogOffer = (
     athenaChanges,
     commonCoreChanges,
     price: totalPrice,
+    lootResult: paidLoot,
   };
 };
