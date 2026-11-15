@@ -108,50 +108,54 @@ export const getItemShopCatalog = () => {
   const offers = getCatalogOffers();
   const dailyOffers = offers.filter((offer) => offer.section === "Daily");
   const featuredOffers = offers.filter((offer) => offer.section === "Featured");
-  const toCatalogEntry = (offer: CatalogOffer, index: number) => ({
-    devName: `[VIRTUAL]${offer.itemGrants
-      .map((grant) => `${grant.quantity} x ${grant.templateId}`)
-      .join(", ")} for ${offer.price} MtxCurrency`,
-    offerId: offer.offerId,
-    fulfillmentIds: [],
-    dailyLimit: -1,
-    weeklyLimit: -1,
-    monthlyLimit: -1,
-    categories: [`Panel ${index + 1}`],
-    prices: [
-      {
-        currencyType: "MtxCurrency",
-        currencySubType: "",
-        regularPrice: offer.price,
-        finalPrice: offer.price,
-        saleExpiration: expiration,
-        basePrice: offer.price,
+  const toCatalogEntry = (offer: CatalogOffer) => {
+    const tileSize = offer.section === "Featured" ? "Normal" : "Small";
+
+    return {
+      devName: `[VIRTUAL]${offer.itemGrants
+        .map((grant) => `${grant.quantity} x ${grant.templateId}`)
+        .join(", ")} for ${offer.price} MtxCurrency`,
+      offerId: offer.offerId,
+      fulfillmentIds: [],
+      dailyLimit: -1,
+      weeklyLimit: -1,
+      monthlyLimit: -1,
+      categories: [],
+      prices: [
+        {
+          currencyType: "MtxCurrency",
+          currencySubType: "",
+          regularPrice: offer.price,
+          finalPrice: offer.price,
+          saleExpiration: expiration,
+          basePrice: offer.price,
+        },
+      ],
+      meta: {
+        SectionId: "Featured",
+        TileSize: tileSize,
       },
-    ],
-    meta: {
-      SectionId: offer.section,
-      TileSize: "Small",
-    },
-    matchFilter: "",
-    filterWeight: 0,
-    appStoreId: [],
-    requirements: offer.itemGrants.map((grant) => ({
-      requirementType: "DenyOnItemOwnership",
-      requiredId: grant.templateId,
-      minQuantity: 1,
-    })),
-    offerType: "StaticPrice",
-    giftInfo: {},
-    refundable: true,
-    metaInfo: [
-      { key: "SectionId", value: offer.section },
-      { key: "TileSize", value: "Small" },
-    ],
-    displayAssetPath: "",
-    itemGrants: offer.itemGrants,
-    sortPriority: -1,
-    catalogGroupPriority: 0,
-  });
+      matchFilter: "",
+      filterWeight: 0,
+      appStoreId: [],
+      requirements: offer.itemGrants.map((grant) => ({
+        requirementType: "DenyOnItemOwnership",
+        requiredId: grant.templateId,
+        minQuantity: 1,
+      })),
+      offerType: "StaticPrice",
+      giftInfo: {},
+      refundable: false,
+      metaInfo: [
+        { key: "SectionId", value: "Featured" },
+        { key: "TileSize", value: tileSize },
+      ],
+      displayAssetPath: "",
+      itemGrants: offer.itemGrants,
+      sortPriority: offer.section === "Daily" ? -1 : 0,
+      catalogGroupPriority: 0,
+    };
+  };
 
   return {
     refreshIntervalHrs: 24,

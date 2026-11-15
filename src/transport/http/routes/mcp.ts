@@ -125,12 +125,12 @@ mcpRouter.post(
     try {
       const ctx = await resolveProfile(req, res);
       if (!ctx) return;
-      if (ctx.profileId !== "athena") {
+      if (ctx.profileId !== "common_core") {
         return epicError(
           res,
           400,
           "errors.com.epicgames.fortnite.invalid_profile",
-          "PurchaseCatalogEntry is only valid on the athena profile",
+          "PurchaseCatalogEntry is only valid on the common_core profile",
           12801
         );
       }
@@ -181,11 +181,12 @@ mcpRouter.post(
         );
       }
 
-      const commonCore = await loadOrSeedProfile(
+      const commonCore = ctx.profile;
+      const athena = await loadOrSeedProfile(
         req.account!.accountId,
-        "common_core"
+        "athena"
       );
-      const result = purchaseCatalogOffer(ctx.profile, commonCore, offer);
+      const result = purchaseCatalogOffer(athena, commonCore, offer);
       if (!result.ok) {
         const messages = {
           item_already_owned: [
@@ -228,7 +229,7 @@ mcpRouter.post(
 
       const savedAthena = await profiles.saveIfRevision(
         result.athenaProfile,
-        ctx.profile.rvn
+        athena.rvn
       );
       if (!savedAthena) {
         if (result.commonCoreChanges.length > 0) {
@@ -264,21 +265,22 @@ mcpRouter.post(
       }
 
       const response = deltaUpdate(
-        savedAthena,
-        ctx.profile.rvn,
-        result.athenaChanges
+        savedCommonCore,
+        commonCore.rvn,
+        result.commonCoreChanges
       );
-      if (result.commonCoreChanges.length > 0) {
-        response.multiUpdate = [
-          {
-            profileRevision: savedCommonCore.rvn,
-            profileId: savedCommonCore.profileId,
-            profileChangesBaseRevision: commonCore.rvn,
-            profileChanges: result.commonCoreChanges,
-            profileCommandRevision: savedCommonCore.commandRevision,
-          },
-        ];
-      }
+      response.multiUpdate = [
+        {
+          profileRevision: savedAthena.rvn,
+          profileId: savedAthena.profileId,
+          profileChangesBaseRevision: athena.rvn,
+          profileChanges: result.athenaChanges,
+          profileCommandRevision: savedAthena.commandRevision,
+        },
+      ];
+      console.log(
+        `[shop] purchase | account=${req.account!.accountId} | slot=${offer.slot} | price=${offer.price}`
+      );
       return res.json(response);
     } catch (error) {
       return next(error);
