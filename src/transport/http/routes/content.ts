@@ -1,7 +1,101 @@
-import { Router } from "express";
+import { Request, Response, Router } from "express";
 import { resolveAdapter } from "../../../domain/build/adapter";
+import { getItemShopCatalog } from "../../../infrastructure/catalog/ItemShop";
 
 export const contentRouter = Router();
+
+const modeMessage = (subtitle: string, description: string) => ({
+  _type: "CommonUI Simple Message",
+  message: {
+    image: "",
+    hidden: false,
+    messagetype: "normal",
+    _type: "CommonUI Simple Message Base",
+    title: subtitle,
+    body: description,
+    spotlight: false,
+  },
+});
+
+const sendContentPages = (req: Request, res: Response): void => {
+  const now = new Date().toISOString();
+  const backgroundStage = "fortnitemares";
+  const requestedLocale =
+    (typeof req.query.lang === "string" ? req.query.lang : undefined) ??
+    req.get("accept-language")?.split(",")[0].trim() ??
+    "en-US";
+  const isPortuguese = requestedLocale.toLowerCase().startsWith("pt");
+  const locale = isPortuguese ? "pt-BR" : "en-US";
+
+  res.json({
+    _title: "Fortnite Game",
+    _locale: locale,
+    _noIndex: false,
+    _activeDate: now,
+    lastModified: now,
+    lobby: {
+      backgroundimage: "",
+      stage: backgroundStage,
+      _title: "lobby",
+      _activeDate: now,
+      lastModified: now,
+      _locale: locale,
+    },
+    dynamicbackgrounds: {
+      backgrounds: {
+        backgrounds: [
+          {
+            stage: backgroundStage,
+            _type: "DynamicBackground",
+            key: "lobby",
+          },
+          {
+            stage: backgroundStage,
+            _type: "DynamicBackground",
+            key: "vault",
+          },
+        ],
+        _type: "DynamicBackgroundList",
+      },
+      _title: "dynamicbackgrounds",
+      _noIndex: false,
+      _activeDate: now,
+      lastModified: now,
+      _locale: locale,
+      _templateName: "FortniteGameDynamicBackgrounds",
+    },
+    subgames: [],
+    subgameselectdata: {
+      _title: "subgameselectdata",
+      battleRoyale: modeMessage(
+        isPortuguese ? "PvP para 100 Jogadores" : "100 Player PvP",
+        isPortuguese
+          ? "Battle Royale PvP para 100 Jogadores.\n\nO progresso no PvE não afeta o Battle Royale."
+          : "100 Player PvP Battle Royale.\n\nPvE progress does not affect Battle Royale."
+      ),
+      saveTheWorld: modeMessage(
+        isPortuguese
+          ? "PvE Cooperativo"
+          : "Co-op PvE",
+        isPortuguese
+          ? "Aventura cooperativa PvE de combate à tempestade!"
+          : "Cooperative PvE storm-fighting adventure!"
+      ),
+      saveTheWorldUnowned: modeMessage(
+        isPortuguese
+          ? "PvE Cooperativo"
+          : "Co-op PvE",
+        isPortuguese
+          ? "Aventura cooperativa PvE de combate à tempestade!"
+          : "Cooperative PvE storm-fighting adventure!"
+      ),
+      _activeDate: now,
+      lastModified: now,
+      _locale: locale,
+    },
+    battlepass: { _type: "BattlePass", track: [] },
+  });
+};
 
 // Lightswitch: o cliente pergunta quais serviços estão de pé.
 contentRouter.get("/lightswitch/api/service/bulk/status", (_req, res) => {
@@ -72,6 +166,18 @@ contentRouter.post("/fortnite/api/game/v2/creative/discovery/surface/*", (_req, 
 contentRouter.get("/fortnite/api/calendar/v1/timeline", (_req, res) => {
   const now = new Date();
   const end = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+  const activeUntil = "9999-01-01T00:00:00.000Z";
+  const activeSince = "2020-01-01T00:00:00.000Z";
+  const activeEvents = [
+    "EventFlag.Season6",
+    "EventFlag.LobbySeason6",
+    "EventFlag.LTM_Fortnitemares",
+    "EventFlag.LTM_LilKevin",
+    "EventFlag.Fortnitemares",
+    "EventFlag.FortnitemaresPhase1",
+    "POI0",
+    "EventFlag.FortnitemaresPhase2",
+  ].map((eventType) => ({ eventType, activeUntil, activeSince }));
 
   res.json({
     channels: {
@@ -79,7 +185,7 @@ contentRouter.get("/fortnite/api/calendar/v1/timeline", (_req, res) => {
         states: [
           {
             validFrom: now.toISOString(),
-            activeEvents: [],
+            activeEvents,
             state: {
               activeStorefronts: [],
               eventNamedWeights: {},
@@ -106,25 +212,16 @@ contentRouter.get("/fortnite/api/calendar/v1/timeline", (_req, res) => {
   });
 });
 
-contentRouter.get("/fortnite/contentpages/*", (_req, res) => {
-  res.json({
-    _title: "Fortnite",
-    _locale: "en",
-    _noIndex: false,
-    _activeDate: new Date().toISOString(),
-    lastModified: new Date().toISOString(),
-    subgames: [],
-    battlepass: { _type: "BattlePass", track: [] },
-  });
+contentRouter.get("/fortnite/contentpages/*", (req, res) => {
+  sendContentPages(req, res);
+});
+
+contentRouter.get("/content/api/pages/*", (req, res) => {
+  sendContentPages(req, res);
 });
 
 contentRouter.get("/fortnite/api/storefront/v2/catalog", (_req, res) => {
-  res.json({
-    refreshIntervalHrs: 24,
-    dailyPurchaseHrs: 24,
-    expiration: new Date(Date.now() + 86400000).toISOString(),
-    storefronts: [],
-  });
+  res.json(getItemShopCatalog());
 });
 
 contentRouter.get("/fortnite/api/storefront/v2/keychain", (_req, res) => {

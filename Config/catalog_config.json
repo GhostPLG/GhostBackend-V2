@@ -1,0 +1,54 @@
+{
+  "daily1": {
+    "itemGrants": [
+      {
+        "templateId": "AthenaCharacter:CID_017_Athena_Commando_M",
+        "quantity": 1
+      }
+    ],
+    "price": 1200
+  },
+  "daily2": {
+    "itemGrants": [
+      {
+        "templateId": "AthenaCharacter:CID_028_Athena_Commando_F",
+        "quantity": 1
+      }
+    ],
+    "price": 1200
+  },
+  "daily3": {
+    "itemGrants": [
+      {
+        "templateId": "AthenaGlider:Glider_ID_001",
+        "quantity": 1
+      }
+    ],
+    "price": 500
+  },
+  "daily4": {
+    "itemGrants": [
+      {
+        "templateId": "AthenaPickaxe:Pickaxe_Lockjaw",
+        "quantity": 1
+      }
+    ],
+    "price": 1500
+  },
+  "daily5": {
+    "itemGrants": [],
+    "price": 0
+  },
+  "daily6": {
+    "itemGrants": [],
+    "price": 0
+  },
+  "featured1": {
+    "itemGrants": [],
+    "price": 0
+  },
+  "featured2": {
+    "itemGrants": [],
+    "price": 0
+  }
+}

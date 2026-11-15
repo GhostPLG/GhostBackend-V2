@@ -1,12 +1,33 @@
 // src/domain/profile/commands.ts
-import { Profile } from "./Profile";
+import { Profile, ProfileChange, bumpRevision } from "./Profile";
 
 export interface McpCommandResult {
   changedItemId: string | null;
   changedProfile: Profile;
 }
 
+export type CatalogPurchaseResult =
+  | {
+      ok: true;
+      athenaProfile: Profile;
+      commonCoreProfile: Profile;
+      athenaChanges: ProfileChange[];
+      commonCoreChanges: ProfileChange[];
+      currencyItemId: string;
+      price: number;
+    }
+  | {
+      ok: false;
+      reason: "item_already_owned" | "currency_missing" | "insufficient_funds";
+    };
+
 const LOCKER_TEMPLATE = "CosmeticLocker:cosmeticlocker_athena";
+const MTX_CURRENCY_TEMPLATE = "Currency:MtxPurchased";
+
+interface CatalogOffer {
+  itemGrants: Array<{ templateId: string; quantity: number }>;
+  price: number;
+}
 
 /** Nome do slot que o cliente envia → chave real em locker_slots_data.slots */
 const SLOT_MAP: Record<string, string> = {
@@ -104,4 +125,81 @@ export const equipBattleRoyaleCustomization = (
   };
 
   return { changedItemId: lockerId, changedProfile: updated };
+};
+
+export const purchaseCatalogOffer = (
+  athenaProfile: Profile,
+  commonCoreProfile: Profile,
+  offer: CatalogOffer
+): CatalogPurchaseResult => {
+  if (
+    offer.itemGrants.some((grant) =>
+      Object.values(athenaProfile.items).some(
+        (item) =>
+          item.templateId.toLowerCase() === grant.templateId.toLowerCase()
+      )
+    )
+  ) {
+    return { ok: false, reason: "item_already_owned" };
+  }
+
+  const currencyItemId = Object.keys(commonCoreProfile.items).find(
+    (id) => commonCoreProfile.items[id].templateId === MTX_CURRENCY_TEMPLATE
+  );
+  if (!currencyItemId) return { ok: false, reason: "currency_missing" };
+
+  const currentBalance = commonCoreProfile.items[currencyItemId].quantity;
+  if (!Number.isSafeInteger(currentBalance) || currentBalance < 0) {
+    return { ok: false, reason: "currency_missing" };
+  }
+  if (currentBalance < offer.price) {
+    return { ok: false, reason: "insufficient_funds" };
+  }
+
+  const updatedAthena = structuredClone(athenaProfile);
+  const updatedCommonCore = structuredClone(commonCoreProfile);
+  const athenaChanges: ProfileChange[] = [];
+
+  for (const grant of offer.itemGrants) {
+    const item = {
+      templateId: grant.templateId,
+      attributes: {
+        max_level_bonus: 0,
+        level: 1,
+        item_seen: false,
+        xp: 0,
+        variants: [],
+        favorite: false,
+      },
+      quantity: grant.quantity,
+    };
+    updatedAthena.items[grant.templateId] = item;
+    athenaChanges.push({
+      changeType: "itemAdded",
+      itemId: grant.templateId,
+      item,
+    });
+  }
+
+  const commonCoreChanges: ProfileChange[] = [];
+  if (offer.price > 0) {
+    updatedCommonCore.items[currencyItemId].quantity = currentBalance - offer.price;
+    commonCoreChanges.push({
+      changeType: "itemQuantityChanged",
+      itemId: currencyItemId,
+      quantity: updatedCommonCore.items[currencyItemId].quantity,
+    });
+    bumpRevision(updatedCommonCore);
+  }
+
+  bumpRevision(updatedAthena);
+  return {
+    ok: true,
+    athenaProfile: updatedAthena,
+    commonCoreProfile: updatedCommonCore,
+    athenaChanges,
+    commonCoreChanges,
+    currencyItemId,
+    price: offer.price,
+  };
 };

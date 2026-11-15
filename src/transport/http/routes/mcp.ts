@@ -1,14 +1,44 @@
-import { Router } from "express";
+import { NextFunction, Router } from "express";
 import { requireAuth, AuthenticatedRequest } from "../middleware/auth";
 import { ProfileRepository } from "../../../infrastructure/persistence/ProfileRepository";
-import { isProfileId, seedProfile } from "../../../infrastructure/catalog/fortnite-6.31";
+import {
+  isProfileId,
+  ProfileId,
+  seedProfile,
+} from "../../../infrastructure/catalog/fortnite-6.31";
 import { fullProfileUpdate, deltaUpdate } from "../../../domain/profile/envelope";
 import { profileNotFound } from "../middleware/errors";
 import { Profile } from "../../../domain/profile/Profile";
-import { equipBattleRoyaleCustomization } from "../../../domain/profile/commands";
+import {
+  equipBattleRoyaleCustomization,
+  purchaseCatalogOffer,
+} from "../../../domain/profile/commands";
+import { findCatalogOffer } from "../../../infrastructure/catalog/ItemShop";
+import { epicError } from "../middleware/error";
 
 export const mcpRouter = Router();
 const profiles = new ProfileRepository();
+
+const loadOrSeedProfile = async (
+  accountId: string,
+  profileId: ProfileId
+): Promise<Profile> => {
+  let profile = await profiles.load(accountId, profileId);
+
+  if (profile.rvn === 0) {
+    const seeded = seedProfile(accountId, profileId);
+    const toSave: Profile = {
+      ...seeded,
+      rvn: 1,
+      commandRevision: 1,
+    };
+    const saved = await profiles.save(toSave);
+    if (!saved) throw new Error(`Failed to initialize ${profileId} profile`);
+    profile = saved;
+  }
+
+  return profile;
+};
 
 const resolveProfile = async (
   req: AuthenticatedRequest,
@@ -22,20 +52,7 @@ const resolveProfile = async (
   }
 
   const accountId = req.account!.accountId;
-  let profile = await profiles.load(accountId, profileId);
-
-  if (profile.rvn === 0) {
-    const seeded = seedProfile(accountId, profileId);
-    const toSave: Profile = {
-      ...seeded,
-      rvn: 1,
-      commandRevision: 1,
-    };
-    const saved = await profiles.save(toSave);
-    if (saved) profile = saved;
-    else profile = toSave;
-  }
-
+  const profile = await loadOrSeedProfile(accountId, profileId);
   return { profile, profileId };
 };
 
@@ -98,6 +115,174 @@ mcpRouter.post(
     console.log(
       `[equip] slot=${req.body?.slotName} load=${(t1 - t0).toFixed(1)}ms clone=${(t2 - t1).toFixed(1)}ms save=${(t3 - t2).toFixed(1)}ms | total=${(t3 - t0).toFixed(1)}ms`
     );
+  }
+);
+
+mcpRouter.post(
+  "/fortnite/api/game/v2/profile/:accountId/client/PurchaseCatalogEntry",
+  requireAuth,
+  async (req: AuthenticatedRequest, res, next: NextFunction) => {
+    try {
+      const ctx = await resolveProfile(req, res);
+      if (!ctx) return;
+      if (ctx.profileId !== "athena") {
+        return epicError(
+          res,
+          400,
+          "errors.com.epicgames.fortnite.invalid_profile",
+          "PurchaseCatalogEntry is only valid on the athena profile",
+          12801
+        );
+      }
+
+      const offerId = req.body?.offerId;
+      if (typeof offerId !== "string") {
+        return epicError(
+          res,
+          400,
+          "errors.com.epicgames.fortnite.invalid_request",
+          "A valid offerId is required",
+          16027
+        );
+      }
+
+      const offer = findCatalogOffer(offerId);
+      if (!offer) {
+        return epicError(
+          res,
+          404,
+          "errors.com.epicgames.fortnite.id_invalid",
+          `Offer ID (id: "${offerId}") not found`,
+          16027
+        );
+      }
+
+      const purchaseQuantity = req.body?.purchaseQuantity ?? 1;
+      if (purchaseQuantity !== 1) {
+        return epicError(
+          res,
+          400,
+          "errors.com.epicgames.fortnite.invalid_request",
+          "Only a purchase quantity of 1 is supported",
+          16027
+        );
+      }
+
+      if (
+        req.body?.expectedTotalPrice !== undefined &&
+        req.body.expectedTotalPrice !== offer.price
+      ) {
+        return epicError(
+          res,
+          409,
+          "errors.com.epicgames.fortnite.catalog.offer_price_changed",
+          "The offer price changed. Refresh the catalog and try again.",
+          16027
+        );
+      }
+
+      const commonCore = await loadOrSeedProfile(
+        req.account!.accountId,
+        "common_core"
+      );
+      const result = purchaseCatalogOffer(ctx.profile, commonCore, offer);
+      if (!result.ok) {
+        const messages = {
+          item_already_owned: [
+            "errors.com.epicgames.modules.gamesubcatalog.purchase_not_allowed",
+            "The offer contains an item that is already owned",
+            28004,
+          ],
+          currency_missing: [
+            "errors.com.epicgames.modules.gamesubcatalog.purchase_not_allowed",
+            "The account has no MtxCurrency item",
+            28004,
+          ],
+          insufficient_funds: [
+            "errors.com.epicgames.modules.gamesubcatalog.purchase_not_allowed",
+            "Not enough MtxCurrency to purchase this offer",
+            28004,
+          ],
+        } as const;
+        const [errorCode, message, errorNumber] = messages[result.reason];
+        return epicError(res, 403, errorCode, message, errorNumber);
+      }
+
+      let savedCommonCore = commonCore;
+      if (result.commonCoreChanges.length > 0) {
+        const saved = await profiles.saveIfRevision(
+          result.commonCoreProfile,
+          commonCore.rvn
+        );
+        if (!saved) {
+          return epicError(
+            res,
+            409,
+            "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+            "The common_core profile changed. Retry the purchase.",
+            12813
+          );
+        }
+        savedCommonCore = saved;
+      }
+
+      const savedAthena = await profiles.saveIfRevision(
+        result.athenaProfile,
+        ctx.profile.rvn
+      );
+      if (!savedAthena) {
+        if (result.commonCoreChanges.length > 0) {
+          const refundedCommonCore = structuredClone(savedCommonCore);
+          refundedCommonCore.items[result.currencyItemId].quantity += result.price;
+          refundedCommonCore.rvn += 1;
+          refundedCommonCore.commandRevision += 1;
+          refundedCommonCore.updatedAt = new Date().toISOString();
+          const refunded = await profiles.saveIfRevision(
+            refundedCommonCore,
+            savedCommonCore.rvn
+          );
+          if (!refunded) {
+            console.error(
+              `[shop] CRITICAL: failed to refund ${result.price} MtxCurrency after an athena revision conflict for ${req.account!.accountId}`
+            );
+            return epicError(
+              res,
+              500,
+              "errors.com.epicgames.fortnite.purchase_failed",
+              "The purchase failed and the currency refund could not be completed. Contact the server administrator.",
+              12800
+            );
+          }
+        }
+        return epicError(
+          res,
+          409,
+          "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+          "The athena profile changed. Retry the purchase.",
+          12813
+        );
+      }
+
+      const response = deltaUpdate(
+        savedAthena,
+        ctx.profile.rvn,
+        result.athenaChanges
+      );
+      if (result.commonCoreChanges.length > 0) {
+        response.multiUpdate = [
+          {
+            profileRevision: savedCommonCore.rvn,
+            profileId: savedCommonCore.profileId,
+            profileChangesBaseRevision: commonCore.rvn,
+            profileChanges: result.commonCoreChanges,
+            profileCommandRevision: savedCommonCore.commandRevision,
+          },
+        ];
+      }
+      return res.json(response);
+    } catch (error) {
+      return next(error);
+    }
   }
 );
 
