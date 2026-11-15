@@ -717,7 +717,10 @@ mcpRouter.post(
           {
             type: "CatalogPurchase",
             primary: true,
-            lootResult: { items: result.lootResult },
+            lootResult: {
+              ...(offer.type === "item" ? {} : { tierGroupName: "BattlePass" }),
+              items: result.lootResult,
+            },
           },
         ],
       };

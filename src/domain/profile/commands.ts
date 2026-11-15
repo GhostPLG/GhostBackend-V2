@@ -103,6 +103,7 @@ interface BattlePassGrantResult {
   athenaChanges: ProfileChange[];
   commonCoreChanges: ProfileChange[];
   paidLoot: Array<Record<string, unknown>>;
+  lootResult: Array<Record<string, unknown>>;
 }
 
 const setQuantityChange = (
@@ -148,6 +149,7 @@ const grantBattlePassRewards = (
   const athenaChanges: ProfileChange[] = [];
   const commonCoreChanges: ProfileChange[] = [];
   const paidLoot: Array<Record<string, unknown>> = [];
+  const lootResult: Array<Record<string, unknown>> = [];
   const attributes = athena.stats.attributes;
   const claims = Array.isArray(attributes[REWARD_CLAIMS_ATTRIBUTE])
     ? attributes[REWARD_CLAIMS_ATTRIBUTE].filter(
@@ -170,6 +172,10 @@ const grantBattlePassRewards = (
     quantity: number,
     track: "free" | "paid"
   ): void => {
+    const recordLoot = (item: Record<string, unknown>): void => {
+      lootResult.push(item);
+      if (track === "paid") paidLoot.push(item);
+    };
     const boostStat =
       templateId.toLowerCase() === "token:athenaseasonxpboost"
         ? "season_match_boost"
@@ -211,7 +217,7 @@ const grantBattlePassRewards = (
       const currency = targetProfile.items[existingId];
       currency.quantity += quantity;
       setQuantityChange(targetChanges, existingId, currency.quantity);
-      (track === "paid" ? paidLoot : []).push({
+      recordLoot({
         itemType: templateId,
         itemGuid: existingId,
         itemProfile: "common_core",
@@ -228,7 +234,7 @@ const grantBattlePassRewards = (
       const existingItem = targetProfile.items[existingId];
       existingItem.quantity += quantity;
       setQuantityChange(targetChanges, existingId, existingItem.quantity);
-      (track === "paid" ? paidLoot : []).push({
+      recordLoot({
         itemType: templateId,
         itemGuid: existingId,
         itemProfile: targetProfile.profileId,
@@ -255,7 +261,7 @@ const grantBattlePassRewards = (
       itemId: templateId,
       item,
     });
-    (track === "paid" ? paidLoot : []).push({
+    recordLoot({
       itemType: templateId,
       itemGuid: templateId,
       itemProfile: targetProfile.profileId,
@@ -448,7 +454,7 @@ const grantBattlePassRewards = (
     });
   }
 
-  return { athenaChanges, commonCoreChanges, paidLoot };
+  return { athenaChanges, commonCoreChanges, paidLoot, lootResult };
 };
 
 export const reconcileBattlePassRewards = (
@@ -1082,6 +1088,7 @@ export const purchaseCatalogOffer = (
   const athenaChanges: ProfileChange[] = [];
   const commonCoreChanges: ProfileChange[] = [];
   let paidLoot: Array<Record<string, unknown>> = [];
+  let lootResult: Array<Record<string, unknown>> = [];
 
   if (offer.type === "battle_pass") {
     const attributes = updatedAthena.stats.attributes;
@@ -1140,6 +1147,7 @@ export const purchaseCatalogOffer = (
     athenaChanges.push(...rewardResult.athenaChanges);
     commonCoreChanges.push(...rewardResult.commonCoreChanges);
     paidLoot = rewardResult.paidLoot;
+    lootResult = paidLoot;
     const purchaseRecord = purchasedOffers[purchasedOffers.length - 1];
     purchaseRecord.lootResult = paidLoot;
 
@@ -1231,7 +1239,24 @@ export const purchaseCatalogOffer = (
     );
     athenaChanges.push(...rewardResult.athenaChanges);
     commonCoreChanges.push(...rewardResult.commonCoreChanges);
-    paidLoot = rewardResult.paidLoot;
+    lootResult = rewardResult.lootResult;
+
+    const giftBoxId = uuid().replace(/-/g, "");
+    const giftBox = {
+      templateId: "Giftbox:GB_BattlePass",
+      attributes: {
+        max_level_bonus: 0,
+        fromAccountId: "",
+        lootList: lootResult,
+      },
+      quantity: 1,
+    };
+    updatedCommonCore.items[giftBoxId] = giftBox;
+    commonCoreChanges.push({
+      changeType: "itemAdded",
+      itemId: giftBoxId,
+      item: giftBox,
+    });
   } else {
     for (const grant of offer.itemGrants) {
       const item = {
@@ -1252,7 +1277,7 @@ export const purchaseCatalogOffer = (
         itemId: grant.templateId,
         item,
       });
-      paidLoot.push({
+      lootResult.push({
         itemType: grant.templateId,
         itemGuid: grant.templateId,
         itemProfile: "athena",
@@ -1282,6 +1307,6 @@ export const purchaseCatalogOffer = (
     athenaChanges,
     commonCoreChanges,
     price: totalPrice,
-    lootResult: paidLoot,
+    lootResult,
   };
 };
