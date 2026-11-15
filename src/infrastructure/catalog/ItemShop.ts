@@ -25,36 +25,28 @@ type CatalogConfiguration = Record<string, CatalogOfferConfig>;
 const expiration = "9999-12-31T23:59:59.999Z";
 const battlePassOffers = [
   {
-    offerId: "9C8D0323775A4F59A1D4283E3FDB356C",
-    devName: "BR.Season6.BattlePass.01",
-    title: "Battle Pass",
-    titlePt: "Passe de Batalha",
-    shortDescription: "Season 6",
-    shortDescriptionPt: "Temporada 6",
-    description: "Unlock the Season 6 Battle Pass and earn rewards by playing.",
-    descriptionPt:
-      "Desbloqueie o Passe de Batalha da Temporada 6 e ganhe recompensas jogando.",
-    price: 950,
-    regularPrice: 950,
-    sortPriority: 1,
-    displayAssetPath:
-      "/Game/Catalog/DisplayAssets/DA_BR_Season6_BattlePass.DA_BR_Season6_BattlePass",
-  },
-  {
     offerId: "19D4A5ACC90B4CDF88766A0C8A6D13FB",
     devName: "BR.Season6.BattleBundle.01",
     title: "Battle Bundle",
-    titlePt: "Pacote de Batalha",
     shortDescription: "Battle Pass + 25 tiers!",
-    shortDescriptionPt: "Passe de Batalha + 25 níveis!",
     description: "Get the Battle Pass plus 25 tiers and unlock rewards faster.",
-    descriptionPt:
-      "Receba o Passe de Batalha e mais 25 níveis para desbloquear recompensas.",
     price: 2800,
     regularPrice: 4700,
     sortPriority: 0,
     displayAssetPath:
       "/Game/Catalog/DisplayAssets/DA_BR_Season6_BattlePassWithLevels.DA_BR_Season6_BattlePassWithLevels",
+  },
+  {
+    offerId: "9C8D0323775A4F59A1D4283E3FDB356C",
+    devName: "BR.Season6.BattlePass.01",
+    title: "Battle Pass",
+    shortDescription: "Season 6",
+    description: "Unlock the Season 6 Battle Pass and earn rewards by playing.",
+    price: 950,
+    regularPrice: 950,
+    sortPriority: 1,
+    displayAssetPath:
+      "/Game/Catalog/DisplayAssets/DA_BR_Season6_BattlePass.DA_BR_Season6_BattlePass",
   },
 ];
 const configurationPath = path.join(
@@ -159,30 +151,21 @@ const getBattlePassCatalogEntries = () =>
     weeklyLimit: -1,
     monthlyLimit: -1,
     refundable: false,
-    appStoreId: Array(12).fill(""),
+    appStoreId: Array(10).fill(""),
     requirements: [
       {
         requirementType: "DenyOnFulfillment",
-        requiredId: offer.offerId,
+        requiredId: "854FAED044783BF137181887C325FFD2",
         minQuantity: 1,
       },
     ],
-    metaInfo: [{ key: "Preroll", value: "False" }],
+    metaInfo: [],
     catalogGroup: "",
     catalogGroupPriority: 0,
     sortPriority: offer.sortPriority,
-    title: {
-      en: offer.title,
-      "pt-BR": offer.titlePt,
-    },
-    shortDescription: {
-      en: offer.shortDescription,
-      "pt-BR": offer.shortDescriptionPt,
-    },
-    description: {
-      en: offer.description,
-      "pt-BR": offer.descriptionPt,
-    },
+    title: offer.title,
+    shortDescription: offer.shortDescription,
+    description: offer.description,
     displayAssetPath: offer.displayAssetPath,
     itemGrants: [],
   }));
@@ -255,6 +238,10 @@ export const getItemShopCatalog = () => {
       },
       {
         name: "BRSeasonStorefront",
+        catalogEntries: [],
+      },
+      {
+        name: "BRSeason6",
         catalogEntries: getBattlePassCatalogEntries(),
       },
     ],

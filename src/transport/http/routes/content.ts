@@ -191,6 +191,7 @@ contentRouter.get("/fortnite/api/calendar/v1/timeline", (_req, res) => {
                 "BRDailyStorefront",
                 "BRWeeklyStorefront",
                 "BRSeasonStorefront",
+                "BRSeason6",
               ],
               eventNamedWeights: {},
               seasonNumber: 6,
