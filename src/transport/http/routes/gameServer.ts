@@ -83,6 +83,8 @@ const encodeProfileSnapshot = (profile: Profile): string => {
   const questDefinitions = getSeason6DailyQuests();
 
   for (const [itemId, item] of Object.entries(profile.items)) {
+    if (item.attributes.quest_state !== "Active") continue;
+
     const definition = questDefinitions.find(
       (candidate) =>
         candidate.templateId.toLowerCase() === item.templateId.toLowerCase()
@@ -155,7 +157,8 @@ gameServerRouter.post(
   async (req, res, next) => {
     try {
       const { accountId } = req.params;
-      const { questId, templateId, objective, progress } = req.body ?? {};
+      const { questId, templateId, objective, progress, completed = false } =
+        req.body ?? {};
       const questIdOrTemplateId =
         typeof questId === "string" ? questId : templateId;
       if (
@@ -169,7 +172,8 @@ gameServerRouter.post(
         typeof progress !== "number" ||
         !Number.isSafeInteger(progress) ||
         progress < 0 ||
-        progress > 0x7fffffff
+        progress > 0x7fffffff ||
+        typeof completed !== "boolean"
       ) {
         return res.status(400).json({ error: "Invalid quest progress payload" });
       }
@@ -184,7 +188,8 @@ gameServerRouter.post(
           profile,
           questIdOrTemplateId,
           objective,
-          progress
+          progress,
+          completed
         );
         if (!result) {
           return res.status(422).json({ error: "Quest progress is not valid" });

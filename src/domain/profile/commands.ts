@@ -1096,7 +1096,8 @@ export const updateDailyQuestProgress = (
   profile: Profile,
   questIdOrTemplateId: string,
   objective: string,
-  progress: number
+  progress: number,
+  completed = false
 ): McpCommandResult | null => {
   const questEntry =
     profile.items[questIdOrTemplateId] !== undefined
@@ -1113,13 +1114,22 @@ export const updateDailyQuestProgress = (
     !questId ||
     !quest ||
     !quest.templateId.toLowerCase().startsWith("quest:athenadaily") ||
-    quest.attributes.quest_state !== "Active" ||
+    (quest.attributes.quest_state !== "Active" &&
+      quest.attributes.quest_state !== "Completed") ||
     !Number.isSafeInteger(progress) ||
     progress < 0 ||
     progress > 0x7fffffff ||
     !/^[a-z0-9_]+$/i.test(objective)
   ) {
     return null;
+  }
+
+  if (quest.attributes.quest_state === "Completed") {
+    return {
+      changedItemId: null,
+      changedProfile: profile,
+      profileChanges: [],
+    };
   }
 
   const definition = getSeason6DailyQuests().find(
@@ -1145,7 +1155,7 @@ export const updateDailyQuestProgress = (
   ) {
     return null;
   }
-  if (progress <= currentProgress) {
+  if (progress <= currentProgress && !completed) {
     return {
       changedItemId: null,
       changedProfile: profile,
@@ -1154,19 +1164,41 @@ export const updateDailyQuestProgress = (
   }
 
   const updated = structuredClone(profile);
-  updated.items[questId].attributes[progressAttribute] = progress;
+  const updatedQuest = updated.items[questId];
+  const profileChanges: ProfileChange[] = [];
+  if (progress > currentProgress) {
+    updatedQuest.attributes[progressAttribute] = progress;
+    profileChanges.push({
+      changeType: "itemAttrChanged",
+      itemId: questId,
+      attributeName: progressAttribute,
+      attributeValue: progress,
+    });
+  }
+  if (completed) {
+    const stateChangedAt = new Date().toISOString();
+    updatedQuest.attributes.quest_state = "Completed";
+    updatedQuest.attributes.last_state_change_time = stateChangedAt;
+    profileChanges.push(
+      {
+        changeType: "itemAttrChanged",
+        itemId: questId,
+        attributeName: "quest_state",
+        attributeValue: "Completed",
+      },
+      {
+        changeType: "itemAttrChanged",
+        itemId: questId,
+        attributeName: "last_state_change_time",
+        attributeValue: stateChangedAt,
+      }
+    );
+  }
   bumpRevision(updated);
   return {
     changedItemId: questId,
     changedProfile: updated,
-    profileChanges: [
-      {
-        changeType: "itemAttrChanged",
-        itemId: questId,
-        attributeName: progressAttribute,
-        attributeValue: progress,
-      },
-    ],
+    profileChanges,
   };
 };
 
