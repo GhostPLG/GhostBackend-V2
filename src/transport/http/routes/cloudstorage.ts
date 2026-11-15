@@ -1,4 +1,4 @@
-import express, { Router, Response } from "express";
+import { Router, Response } from "express";
 import crypto from "crypto";
 import { AuthenticatedRequest, requireAuth } from "../middleware/auth";
 import { epicError } from "../middleware/error";
@@ -35,8 +35,8 @@ const describeFile = (file: {
   contentType: "application/octet-stream",
   uploaded: file.uploadedAt.toISOString(),
   storageType: "S3",
-  doNotKeep: false,
-  status: "synced",
+  storageIds: {},
+  doNotCache: true,
 });
 
 cloudstorageRouter.get(
@@ -63,7 +63,12 @@ cloudstorageRouter.get(
     if (!requireOwnAccount(req, res)) return;
     try {
       const accountFiles = await files.list(req.params.accountId);
-      res.json(accountFiles.map(describeFile));
+      res.json(
+        accountFiles.map((file) => ({
+          ...describeFile(file),
+          accountId: req.params.accountId,
+        }))
+      );
     } catch (error) {
       console.error("[cloudstorage] failed to list account files", error);
       epicError(
@@ -84,7 +89,13 @@ cloudstorageRouter.get(
     if (!requireOwnAccount(req, res)) return;
     try {
       const file = await files.load(req.params.accountId, req.params.filename);
-      if (!file) return res.status(404).end();
+      if (!file) {
+        if (req.params.filename.toLowerCase() === "clientsettings.sav") {
+          res.setHeader("Content-Type", "application/octet-stream");
+          return res.status(200).end();
+        }
+        return res.status(404).end();
+      }
       res.setHeader("Content-Type", "application/octet-stream");
       res.setHeader("Content-Length", String(file.data.length));
       res.send(file.data);
@@ -104,7 +115,6 @@ cloudstorageRouter.get(
 cloudstorageRouter.put(
   "/fortnite/api/cloudstorage/user/:accountId/:filename",
   requireAuth,
-  express.raw({ type: "application/octet-stream", limit: "10mb" }),
   async (req: AuthenticatedRequest, res: Response) => {
     if (!requireOwnAccount(req, res)) return;
     if (!Buffer.isBuffer(req.body)) {
@@ -118,7 +128,10 @@ cloudstorageRouter.put(
     }
     try {
       await files.save(req.params.accountId, req.params.filename, req.body);
-      res.status(200).end();
+      console.log(
+        `[cloudstorage] saved | acc=${req.params.accountId} | file=${req.params.filename} | bytes=${req.body.length}`
+      );
+      res.status(204).end();
     } catch (error) {
       console.error("[cloudstorage] failed to save account file", error);
       epicError(

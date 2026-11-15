@@ -54,6 +54,21 @@ app.use((req, _res, next) => {
   next();
 });
 
+const cloudStorageUploadParser = express.raw({
+  type: () => true,
+  limit: "10mb",
+});
+app.use((req, res, next) => {
+  const path = req.originalUrl.split("?")[0].toLowerCase();
+  if (
+    req.method === "PUT" &&
+    path.startsWith("/fortnite/api/cloudstorage/user/")
+  ) {
+    return cloudStorageUploadParser(req, res, next);
+  }
+  next();
+});
+
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
