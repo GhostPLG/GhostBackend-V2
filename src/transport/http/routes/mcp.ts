@@ -11,6 +11,7 @@ import { profileNotFound } from "../middleware/errors";
 import { Profile, bumpRevision } from "../../../domain/profile/Profile";
 import {
   equipBattleRoyaleCustomization,
+  markItemsSeen,
   purchaseCatalogOffer,
   reconcileBattlePassRewards,
   setBattleRoyaleBanner,
@@ -223,6 +224,45 @@ mcpRouter.post(
     console.log(
       `[equip] slot=${req.body?.slotName} load=${(t1 - t0).toFixed(1)}ms clone=${(t2 - t1).toFixed(1)}ms save=${(t3 - t2).toFixed(1)}ms | total=${(t3 - t0).toFixed(1)}ms`
     );
+  }
+);
+
+mcpRouter.post(
+  "/fortnite/api/game/v2/profile/:accountId/client/MarkItemSeen",
+  requireAuth,
+  async (req: AuthenticatedRequest, res, next: NextFunction) => {
+    try {
+      const ctx = await resolveProfile(req, res);
+      if (!ctx) return;
+
+      const result = markItemsSeen(ctx.profile, req.body);
+      if (!result.changedItemId) {
+        return res.json(deltaUpdate(ctx.profile, ctx.profile.rvn, []));
+      }
+
+      const saved = await profiles.saveIfRevision(
+        result.changedProfile,
+        ctx.profile.rvn
+      );
+      if (!saved) {
+        return epicError(
+          res,
+          409,
+          "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+          "The profile changed. Retry marking the items as seen.",
+          12813
+        );
+      }
+
+      console.log(
+        `[item_seen] profile=${ctx.profileId} | count=${result.profileChanges.length}`
+      );
+      return res.json(
+        deltaUpdate(saved, ctx.profile.rvn, result.profileChanges)
+      );
+    } catch (error) {
+      next(error);
+    }
   }
 );
 

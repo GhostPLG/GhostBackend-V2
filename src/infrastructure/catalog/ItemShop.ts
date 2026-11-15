@@ -44,6 +44,16 @@ interface CatalogOfferConfig {
 type CatalogConfiguration = Record<string, CatalogOfferConfig>;
 
 const expiration = "9999-12-31T23:59:59.999Z";
+export const getStorefrontTimeWindow = (now = new Date()) => {
+  const start = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  );
+  return {
+    start,
+    end: new Date(start.getTime() + 24 * 60 * 60 * 1000),
+  };
+};
+
 type BattlePassCatalogOffer = (BattlePassOffer | BattlePassTierOffer) & {
   devName: string;
   title: string;
@@ -228,6 +238,7 @@ const getBattlePassCatalogEntries = () =>
   }));
 
 export const getItemShopCatalog = () => {
+  const { end } = getStorefrontTimeWindow();
   const offers = getCatalogOffers();
   const dailyOffers = offers.filter((offer) => offer.section === "Daily");
   const featuredOffers = offers.filter((offer) => offer.section === "Featured");
@@ -283,7 +294,7 @@ export const getItemShopCatalog = () => {
   return {
     refreshIntervalHrs: 24,
     dailyPurchaseHrs: 24,
-    expiration: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+    expiration: end.toISOString(),
     storefronts: [
       {
         name: "BRDailyStorefront",

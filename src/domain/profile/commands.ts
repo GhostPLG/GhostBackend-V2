@@ -901,6 +901,65 @@ export const setBattleRoyaleBanner = (
   };
 };
 
+export const markItemsSeen = (
+  profile: Profile,
+  body: unknown
+): McpCommandResult => {
+  const requestedIds = isRecord(body)
+    ? Array.isArray(body.itemIds)
+      ? body.itemIds
+      : typeof body.itemId === "string"
+        ? [body.itemId]
+        : []
+    : [];
+  const itemIds = [...new Set(requestedIds.filter(
+    (itemId): itemId is string => typeof itemId === "string"
+  ))];
+  if (itemIds.length === 0) {
+    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
+  }
+
+  const updated = structuredClone(profile);
+  const profileChanges: ProfileChange[] = [];
+  let firstChangedItemId: string | null = null;
+  for (const requestedId of itemIds) {
+    const itemId =
+      updated.items[requestedId] !== undefined
+        ? requestedId
+        : Object.keys(updated.items).find(
+            (id) =>
+              updated.items[id].templateId.toLowerCase() ===
+              requestedId.toLowerCase()
+          );
+    if (!itemId) continue;
+
+    const item = updated.items[itemId];
+    if (item.attributes.item_seen === true || item.attributes.item_seen === 1) {
+      continue;
+    }
+
+    item.attributes.item_seen = true;
+    if (firstChangedItemId === null) firstChangedItemId = itemId;
+    profileChanges.push({
+      changeType: "itemAttrChanged",
+      itemId,
+      attributeName: "item_seen",
+      attributeValue: true,
+    });
+  }
+
+  if (profileChanges.length === 0) {
+    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
+  }
+
+  bumpRevision(updated);
+  return {
+    changedItemId: firstChangedItemId,
+    changedProfile: updated,
+    profileChanges,
+  };
+};
+
 export const purchaseCatalogOffer = (
   athenaProfile: Profile,
   commonCoreProfile: Profile,

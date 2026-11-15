@@ -1,6 +1,9 @@
 import { Request, Response, Router } from "express";
 import { resolveAdapter } from "../../../domain/build/adapter";
-import { getItemShopCatalog } from "../../../infrastructure/catalog/ItemShop";
+import {
+  getItemShopCatalog,
+  getStorefrontTimeWindow,
+} from "../../../infrastructure/catalog/ItemShop";
 
 export const contentRouter = Router();
 
@@ -165,7 +168,7 @@ contentRouter.post("/fortnite/api/game/v2/creative/discovery/surface/*", (_req, 
 // Timeline — o lobby consulta para montar o calendário de eventos.
 contentRouter.get("/fortnite/api/calendar/v1/timeline", (_req, res) => {
   const now = new Date();
-  const end = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+  const { start, end } = getStorefrontTimeWindow(now);
   const activeUntil = "9999-01-01T00:00:00.000Z";
   const activeSince = "2020-01-01T00:00:00.000Z";
   const activeEvents = [
@@ -184,7 +187,7 @@ contentRouter.get("/fortnite/api/calendar/v1/timeline", (_req, res) => {
       "client-events": {
         states: [
           {
-            validFrom: now.toISOString(),
+            validFrom: start.toISOString(),
             activeEvents,
             state: {
               activeStorefronts: [
@@ -197,9 +200,9 @@ contentRouter.get("/fortnite/api/calendar/v1/timeline", (_req, res) => {
               seasonNumber: 6,
               seasonTemplateId: "AthenaSeason:athenaseason6",
               matchXpBonusPoints: 0,
-              seasonBegin: now.toISOString(),
-              seasonEnd: end.toISOString(),
-              seasonDisplayedEnd: end.toISOString(),
+              seasonBegin: activeSince,
+              seasonEnd: activeUntil,
+              seasonDisplayedEnd: activeUntil,
               weeklyStoreEnd: end.toISOString(),
               stwEventStoreEnd: end.toISOString(),
               stwWeeklyStoreEnd: end.toISOString(),
