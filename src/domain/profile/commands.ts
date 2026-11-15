@@ -14,21 +14,33 @@ export type CatalogPurchaseResult =
       commonCoreProfile: Profile;
       athenaChanges: ProfileChange[];
       commonCoreChanges: ProfileChange[];
-      currencyItemId: string;
       price: number;
     }
   | {
       ok: false;
-      reason: "item_already_owned" | "currency_missing" | "insufficient_funds";
+      reason:
+        | "item_already_owned"
+        | "battle_pass_already_owned"
+        | "currency_missing"
+        | "insufficient_funds";
     };
 
 const LOCKER_TEMPLATE = "CosmeticLocker:cosmeticlocker_athena";
 const MTX_CURRENCY_TEMPLATE = "Currency:MtxPurchased";
 
-interface CatalogOffer {
-  itemGrants: Array<{ templateId: string; quantity: number }>;
-  price: number;
-}
+type CatalogOffer =
+  | {
+      type: "item";
+      itemGrants: Array<{ templateId: string; quantity: number }>;
+      price: number;
+    }
+  | {
+      type: "battle_pass";
+      offerId: string;
+      price: number;
+      season: number;
+      grantLevels: number;
+    };
 
 /** Nome do slot que o cliente envia → chave real em locker_slots_data.slots */
 const SLOT_MAP: Record<string, string> = {
@@ -150,15 +162,27 @@ export const purchaseCatalogOffer = (
   commonCoreProfile: Profile,
   offer: CatalogOffer
 ): CatalogPurchaseResult => {
-  if (
-    offer.itemGrants.some((grant) =>
-      Object.values(athenaProfile.items).some(
-        (item) =>
-          item.templateId.toLowerCase() === grant.templateId.toLowerCase()
+  if (offer.type === "item") {
+    if (
+      offer.itemGrants.some((grant) =>
+        Object.values(athenaProfile.items).some(
+          (item) =>
+            item.templateId.toLowerCase() === grant.templateId.toLowerCase()
+        )
       )
-    )
-  ) {
-    return { ok: false, reason: "item_already_owned" };
+    ) {
+      return { ok: false, reason: "item_already_owned" };
+    }
+  } else {
+    const purchasedOffers =
+      athenaProfile.stats.attributes.purchased_bp_offers;
+    if (
+      athenaProfile.stats.attributes.book_purchased === true ||
+      (Array.isArray(purchasedOffers) &&
+        purchasedOffers.includes(offer.offerId))
+    ) {
+      return { ok: false, reason: "battle_pass_already_owned" };
+    }
   }
 
   const currencyItemId = Object.keys(commonCoreProfile.items).find(
@@ -177,29 +201,91 @@ export const purchaseCatalogOffer = (
   const updatedAthena = structuredClone(athenaProfile);
   const updatedCommonCore = structuredClone(commonCoreProfile);
   const athenaChanges: ProfileChange[] = [];
+  const commonCoreChanges: ProfileChange[] = [];
 
-  for (const grant of offer.itemGrants) {
-    const item = {
-      templateId: grant.templateId,
-      attributes: {
-        max_level_bonus: 0,
-        level: 1,
-        item_seen: false,
-        xp: 0,
-        variants: [],
-        favorite: false,
-      },
-      quantity: grant.quantity,
-    };
-    updatedAthena.items[grant.templateId] = item;
+  if (offer.type === "battle_pass") {
+    const attributes = updatedAthena.stats.attributes;
+    attributes.book_purchased = true;
+    const purchasedOffers = Array.isArray(attributes.purchased_bp_offers)
+      ? [...attributes.purchased_bp_offers]
+      : [];
+    purchasedOffers.push(offer.offerId);
+    attributes.purchased_bp_offers = purchasedOffers;
+
     athenaChanges.push({
-      changeType: "itemAdded",
-      itemId: grant.templateId,
-      item,
+      changeType: "statModified",
+      name: "book_purchased",
+      value: true,
     });
+    athenaChanges.push({
+      changeType: "statModified",
+      name: "purchased_bp_offers",
+      value: purchasedOffers,
+    });
+
+    if (offer.grantLevels > 0) {
+      const currentLevel = Number(attributes.book_level);
+      const startingLevel =
+        Number.isSafeInteger(currentLevel) && currentLevel > 0
+          ? currentLevel
+          : 1;
+      attributes.book_level = Math.min(startingLevel + offer.grantLevels, 100);
+      athenaChanges.push({
+        changeType: "statModified",
+        name: "book_level",
+        value: attributes.book_level,
+      });
+    }
+
+    const tokenTemplateId = `Token:athena_s${offer.season}_nobattlebundleoption_token`;
+    const existingTokenId = Object.keys(updatedCommonCore.items).find(
+      (id) =>
+        updatedCommonCore.items[id].templateId.toLowerCase() ===
+        tokenTemplateId.toLowerCase()
+    );
+    if (!existingTokenId) {
+      const tokenId = `Token:Athena_S${offer.season}_NoBattleBundleOption_Token`;
+      const token = {
+        templateId: tokenTemplateId,
+        attributes: {
+          max_level_bonus: 0,
+          level: 1,
+          item_seen: true,
+          xp: 0,
+          favorite: false,
+        },
+        quantity: 1,
+      };
+      updatedCommonCore.items[tokenId] = token;
+      commonCoreChanges.push({
+        changeType: "itemAdded",
+        itemId: tokenId,
+        item: token,
+      });
+    }
+  } else {
+    for (const grant of offer.itemGrants) {
+      const item = {
+        templateId: grant.templateId,
+        attributes: {
+          max_level_bonus: 0,
+          level: 1,
+          item_seen: false,
+          xp: 0,
+          variants: [],
+          favorite: false,
+        },
+        quantity: grant.quantity,
+      };
+      updatedAthena.items[grant.templateId] = item;
+      athenaChanges.push({
+        changeType: "itemAdded",
+        itemId: grant.templateId,
+        item,
+      });
+    }
   }
 
-  const commonCoreChanges: ProfileChange[] = [];
   if (offer.price > 0) {
     updatedCommonCore.items[currencyItemId].quantity = currentBalance - offer.price;
     commonCoreChanges.push({
@@ -217,7 +303,6 @@ export const purchaseCatalogOffer = (
     commonCoreProfile: updatedCommonCore,
     athenaChanges,
     commonCoreChanges,
-    currencyItemId,
     price: offer.price,
   };
 };

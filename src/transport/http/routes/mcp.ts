@@ -193,6 +193,11 @@ mcpRouter.post(
             "The offer contains an item that is already owned",
             28004,
           ],
+          battle_pass_already_owned: [
+            "errors.com.epicgames.modules.gamesubcatalog.purchase_not_allowed",
+            "The Battle Pass has already been purchased for this account",
+            28004,
+          ],
           currency_missing: [
             "errors.com.epicgames.modules.gamesubcatalog.purchase_not_allowed",
             "The account has no MtxCurrency item",
@@ -232,10 +237,10 @@ mcpRouter.post(
       );
       if (!savedAthena) {
         if (result.commonCoreChanges.length > 0) {
-          const refundedCommonCore = structuredClone(savedCommonCore);
-          refundedCommonCore.items[result.currencyItemId].quantity += result.price;
-          refundedCommonCore.rvn += 1;
-          refundedCommonCore.commandRevision += 1;
+          const refundedCommonCore = structuredClone(commonCore);
+          refundedCommonCore.rvn = savedCommonCore.rvn + 1;
+          refundedCommonCore.commandRevision =
+            savedCommonCore.commandRevision + 1;
           refundedCommonCore.updatedAt = new Date().toISOString();
           const refunded = await profiles.saveIfRevision(
             refundedCommonCore,
@@ -277,8 +282,10 @@ mcpRouter.post(
           profileCommandRevision: savedAthena.commandRevision,
         },
       ];
+      const purchaseLabel =
+        offer.type === "battle_pass" ? offer.offerId : offer.slot;
       console.log(
-        `[shop] purchase | account=${req.account!.accountId} | slot=${offer.slot} | price=${offer.price}`
+        `[shop] purchase | account=${req.account!.accountId} | offer=${purchaseLabel} | price=${offer.price}`
       );
       return res.json(response);
     } catch (error) {

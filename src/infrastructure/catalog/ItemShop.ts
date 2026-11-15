@@ -8,12 +8,23 @@ export interface CatalogItemGrant {
 }
 
 export interface CatalogOffer {
+  type: "item";
   slot: string;
   offerId: string;
   itemGrants: CatalogItemGrant[];
   price: number;
   section: "Daily" | "Featured";
 }
+
+export interface BattlePassOffer {
+  type: "battle_pass";
+  offerId: string;
+  price: number;
+  season: number;
+  grantLevels: number;
+}
+
+export type PurchasableCatalogOffer = CatalogOffer | BattlePassOffer;
 
 interface CatalogOfferConfig {
   itemGrants: CatalogItemGrant[];
@@ -23,26 +34,42 @@ interface CatalogOfferConfig {
 type CatalogConfiguration = Record<string, CatalogOfferConfig>;
 
 const expiration = "9999-12-31T23:59:59.999Z";
-const battlePassOffers = [
+const battlePassOffers: Array<
+  BattlePassOffer & {
+    devName: string;
+    title: string;
+    shortDescription: string;
+    description: string;
+    regularPrice: number;
+    sortPriority: number;
+    displayAssetPath: string;
+  }
+> = [
   {
+    type: "battle_pass",
     offerId: "19D4A5ACC90B4CDF88766A0C8A6D13FB",
     devName: "BR.Season6.BattleBundle.01",
     title: "Battle Bundle",
     shortDescription: "Battle Pass + 25 tiers!",
     description: "Get the Battle Pass plus 25 tiers and unlock rewards faster.",
     price: 2800,
+    season: 6,
+    grantLevels: 25,
     regularPrice: 4700,
     sortPriority: 0,
     displayAssetPath:
       "/Game/Catalog/DisplayAssets/DA_BR_Season6_BattlePassWithLevels.DA_BR_Season6_BattlePassWithLevels",
   },
   {
+    type: "battle_pass",
     offerId: "9C8D0323775A4F59A1D4283E3FDB356C",
     devName: "BR.Season6.BattlePass.01",
     title: "Battle Pass",
     shortDescription: "Season 6",
     description: "Unlock the Season 6 Battle Pass and earn rewards by playing.",
     price: 950,
+    season: 6,
+    grantLevels: 0,
     regularPrice: 950,
     sortPriority: 1,
     displayAssetPath:
@@ -114,6 +141,7 @@ const createOffer = (
   const id = createHash("sha256").update(fingerprint).digest("hex").slice(0, 32);
 
   return {
+    type: "item",
     slot,
     offerId: `v2:/${id}`,
     itemGrants: config.itemGrants,
@@ -127,8 +155,11 @@ export const getCatalogOffers = (): CatalogOffer[] =>
     .map(([slot, offer]) => createOffer(slot, offer))
     .filter((offer) => offer.itemGrants.length > 0);
 
-export const findCatalogOffer = (offerId: string): CatalogOffer | undefined =>
-  getCatalogOffers().find((offer) => offer.offerId === offerId);
+export const findCatalogOffer = (
+  offerId: string
+): PurchasableCatalogOffer | undefined =>
+  getCatalogOffers().find((offer) => offer.offerId === offerId) ??
+  battlePassOffers.find((offer) => offer.offerId === offerId);
 
 const getBattlePassCatalogEntries = () =>
   battlePassOffers.map((offer) => ({
