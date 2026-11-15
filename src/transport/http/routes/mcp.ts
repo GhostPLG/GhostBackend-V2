@@ -97,16 +97,24 @@ mcpRouter.post(
     );
     const t3 = performance.now();
 
-    const finalProfile = saved ?? result.changedProfile;
+    if (!saved) {
+      return epicError(
+        res,
+        409,
+        "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+        "The athena profile changed. Retry equipping the item.",
+        12813
+      );
+    }
 
     res.json(
-      deltaUpdate(finalProfile, finalProfile.rvn, [
+      deltaUpdate(saved, ctx.profile.rvn, [
         {
           changeType: "itemAttrChanged",
           itemId: result.changedItemId,
           attributeName: "locker_slots_data",
           attributeValue:
-            finalProfile.items[result.changedItemId].attributes
+            saved.items[result.changedItemId].attributes
               .locker_slots_data,
         },
       ])
