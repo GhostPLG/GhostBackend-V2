@@ -21,6 +21,8 @@ export type CatalogPurchaseResult =
       reason:
         | "item_already_owned"
         | "battle_pass_already_owned"
+        | "battle_pass_tier_limit"
+        | "invalid_purchase_quantity"
         | "currency_missing"
         | "insufficient_funds";
     };
@@ -40,6 +42,12 @@ type CatalogOffer =
       price: number;
       season: number;
       grantLevels: number;
+    }
+  | {
+      type: "battle_pass_tier";
+      offerId: string;
+      price: number;
+      season: number;
     };
 
 /** Nome do slot que o cliente envia → chave real em locker_slots_data.slots */
@@ -160,8 +168,17 @@ export const equipBattleRoyaleCustomization = (
 export const purchaseCatalogOffer = (
   athenaProfile: Profile,
   commonCoreProfile: Profile,
-  offer: CatalogOffer
+  offer: CatalogOffer,
+  purchaseQuantity = 1
 ): CatalogPurchaseResult => {
+  if (
+    !Number.isSafeInteger(purchaseQuantity) ||
+    purchaseQuantity < 1 ||
+    (offer.type !== "battle_pass_tier" && purchaseQuantity !== 1)
+  ) {
+    return { ok: false, reason: "invalid_purchase_quantity" };
+  }
+
   if (offer.type === "item") {
     if (
       offer.itemGrants.some((grant) =>
@@ -173,7 +190,7 @@ export const purchaseCatalogOffer = (
     ) {
       return { ok: false, reason: "item_already_owned" };
     }
-  } else {
+  } else if (offer.type === "battle_pass") {
     const purchasedOffers =
       athenaProfile.stats.attributes.purchased_bp_offers;
     if (
@@ -190,6 +207,23 @@ export const purchaseCatalogOffer = (
     ) {
       return { ok: false, reason: "battle_pass_already_owned" };
     }
+  } else {
+    const currentLevel = Number(athenaProfile.stats.attributes.book_level);
+    const currentBookLevel =
+      Number.isSafeInteger(currentLevel) && currentLevel > 0
+        ? currentLevel
+        : 1;
+    if (
+      currentBookLevel >= 100 ||
+      purchaseQuantity > 100 - currentBookLevel
+    ) {
+      return { ok: false, reason: "battle_pass_tier_limit" };
+    }
+  }
+
+  const totalPrice = offer.price * purchaseQuantity;
+  if (!Number.isSafeInteger(totalPrice)) {
+    return { ok: false, reason: "invalid_purchase_quantity" };
   }
 
   const currencyItemId = Object.keys(commonCoreProfile.items).find(
@@ -201,7 +235,7 @@ export const purchaseCatalogOffer = (
   if (!Number.isSafeInteger(currentBalance) || currentBalance < 0) {
     return { ok: false, reason: "currency_missing" };
   }
-  if (currentBalance < offer.price) {
+  if (currentBalance < totalPrice) {
     return { ok: false, reason: "insufficient_funds" };
   }
 
@@ -283,6 +317,41 @@ export const purchaseCatalogOffer = (
         item: token,
       });
     }
+  } else if (offer.type === "battle_pass_tier") {
+    const attributes = updatedAthena.stats.attributes;
+    const currentLevel = Number(attributes.book_level);
+    const currentBookLevel =
+      Number.isSafeInteger(currentLevel) && currentLevel > 0
+        ? currentLevel
+        : 1;
+    attributes.season_num = offer.season;
+    attributes.book_level = currentBookLevel + purchaseQuantity;
+
+    const purchasedTierOffers = Array.isArray(
+      attributes.purchased_battle_pass_tier_offers
+    )
+      ? [...attributes.purchased_battle_pass_tier_offers]
+      : [];
+    purchasedTierOffers.push(offer.offerId);
+    attributes.purchased_battle_pass_tier_offers = purchasedTierOffers;
+
+    athenaChanges.push(
+      {
+        changeType: "statModified",
+        name: "season_num",
+        value: offer.season,
+      },
+      {
+        changeType: "statModified",
+        name: "book_level",
+        value: attributes.book_level,
+      },
+      {
+        changeType: "statModified",
+        name: "purchased_battle_pass_tier_offers",
+        value: purchasedTierOffers,
+      }
+    );
   } else {
     for (const grant of offer.itemGrants) {
       const item = {
@@ -306,8 +375,9 @@ export const purchaseCatalogOffer = (
     }
   }
 
-  if (offer.price > 0) {
-    updatedCommonCore.items[currencyItemId].quantity = currentBalance - offer.price;
+  if (totalPrice > 0) {
+    updatedCommonCore.items[currencyItemId].quantity =
+      currentBalance - totalPrice;
     commonCoreChanges.push({
       changeType: "itemQuantityChanged",
       itemId: currencyItemId,
@@ -323,6 +393,6 @@ export const purchaseCatalogOffer = (
     commonCoreProfile: updatedCommonCore,
     athenaChanges,
     commonCoreChanges,
-    price: offer.price,
+    price: totalPrice,
   };
 };

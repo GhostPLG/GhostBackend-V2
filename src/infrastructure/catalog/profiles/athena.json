@@ -130,6 +130,7 @@
       "book_purchased": false,
       "lifetime_wins": 0,
       "purchased_bp_offers": [],
+      "purchased_battle_pass_tier_offers": [],
       "permanent_quests_completed": [],
       "level": 1,
       "quest_manager": {},

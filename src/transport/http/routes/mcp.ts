@@ -206,19 +206,34 @@ mcpRouter.post(
       }
 
       const purchaseQuantity = req.body?.purchaseQuantity ?? 1;
-      if (purchaseQuantity !== 1) {
+      if (
+        !Number.isSafeInteger(purchaseQuantity) ||
+        purchaseQuantity < 1 ||
+        (offer.type !== "battle_pass_tier" && purchaseQuantity !== 1)
+      ) {
         return epicError(
           res,
           400,
           "errors.com.epicgames.fortnite.invalid_request",
-          "Only a purchase quantity of 1 is supported",
+          "The purchase quantity is invalid for this offer",
+          16027
+        );
+      }
+
+      const totalPrice = offer.price * purchaseQuantity;
+      if (!Number.isSafeInteger(totalPrice)) {
+        return epicError(
+          res,
+          400,
+          "errors.com.epicgames.fortnite.invalid_request",
+          "The purchase total is invalid",
           16027
         );
       }
 
       if (
         req.body?.expectedTotalPrice !== undefined &&
-        req.body.expectedTotalPrice !== offer.price
+        req.body.expectedTotalPrice !== totalPrice
       ) {
         return epicError(
           res,
@@ -234,7 +249,12 @@ mcpRouter.post(
         req.account!.accountId,
         "athena"
       );
-      const result = purchaseCatalogOffer(athena, commonCore, offer);
+      const result = purchaseCatalogOffer(
+        athena,
+        commonCore,
+        offer,
+        purchaseQuantity
+      );
       if (!result.ok) {
         const messages = {
           item_already_owned: [
@@ -246,6 +266,16 @@ mcpRouter.post(
             "errors.com.epicgames.modules.gamesubcatalog.purchase_not_allowed",
             "The Battle Pass has already been purchased for this account",
             28004,
+          ],
+          battle_pass_tier_limit: [
+            "errors.com.epicgames.modules.gamesubcatalog.purchase_not_allowed",
+            "The purchase would exceed the maximum Battle Pass level",
+            28004,
+          ],
+          invalid_purchase_quantity: [
+            "errors.com.epicgames.fortnite.invalid_request",
+            "The purchase quantity is invalid for this offer",
+            16027,
           ],
           currency_missing: [
             "errors.com.epicgames.modules.gamesubcatalog.purchase_not_allowed",
@@ -332,7 +362,7 @@ mcpRouter.post(
         },
       ];
       const purchaseLabel =
-        offer.type === "battle_pass" ? offer.offerId : offer.slot;
+        offer.type === "item" ? offer.slot : offer.offerId;
       console.log(
         `[shop] purchase | account=${req.account!.accountId} | offer=${purchaseLabel} | price=${offer.price}`
       );

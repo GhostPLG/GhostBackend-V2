@@ -24,7 +24,17 @@ export interface BattlePassOffer {
   grantLevels: number;
 }
 
-export type PurchasableCatalogOffer = CatalogOffer | BattlePassOffer;
+export interface BattlePassTierOffer {
+  type: "battle_pass_tier";
+  offerId: string;
+  price: number;
+  season: number;
+}
+
+export type PurchasableCatalogOffer =
+  | CatalogOffer
+  | BattlePassOffer
+  | BattlePassTierOffer;
 
 interface CatalogOfferConfig {
   itemGrants: CatalogItemGrant[];
@@ -34,17 +44,17 @@ interface CatalogOfferConfig {
 type CatalogConfiguration = Record<string, CatalogOfferConfig>;
 
 const expiration = "9999-12-31T23:59:59.999Z";
-const battlePassOffers: Array<
-  BattlePassOffer & {
-    devName: string;
-    title: string;
-    shortDescription: string;
-    description: string;
-    regularPrice: number;
-    sortPriority: number;
-    displayAssetPath: string;
-  }
-> = [
+type BattlePassCatalogOffer = (BattlePassOffer | BattlePassTierOffer) & {
+  devName: string;
+  title: string;
+  shortDescription: string;
+  description: string;
+  regularPrice: number;
+  sortPriority: number;
+  displayAssetPath: string;
+};
+
+const battlePassOffers: BattlePassCatalogOffer[] = [
   {
     type: "battle_pass",
     offerId: "19D4A5ACC90B4CDF88766A0C8A6D13FB",
@@ -74,6 +84,19 @@ const battlePassOffers: Array<
     sortPriority: 1,
     displayAssetPath:
       "/Game/Catalog/DisplayAssets/DA_BR_Season6_BattlePass.DA_BR_Season6_BattlePass",
+  },
+  {
+    type: "battle_pass_tier",
+    offerId: "A6FE59C497B844068E1B5D84396F19BA",
+    devName: "BR.Season6.SingleTier.01",
+    title: "Battle Pass Level",
+    shortDescription: "One Battle Pass level",
+    description: "Purchase one Battle Pass level.",
+    price: 150,
+    season: 6,
+    regularPrice: 150,
+    sortPriority: 2,
+    displayAssetPath: "",
   },
 ];
 const configurationPath = path.join(
@@ -183,13 +206,16 @@ const getBattlePassCatalogEntries = () =>
     monthlyLimit: -1,
     refundable: false,
     appStoreId: Array(10).fill(""),
-    requirements: [
-      {
-        requirementType: "DenyOnFulfillment",
-        requiredId: offer.offerId,
-        minQuantity: 1,
-      },
-    ],
+    requirements:
+      offer.type === "battle_pass_tier"
+        ? []
+        : [
+            {
+              requirementType: "DenyOnFulfillment",
+              requiredId: offer.offerId,
+              minQuantity: 1,
+            },
+          ],
     metaInfo: [],
     catalogGroup: "",
     catalogGroupPriority: 0,
