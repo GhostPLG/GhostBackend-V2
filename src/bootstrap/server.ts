@@ -13,7 +13,6 @@ import { matchmakingRouter } from "../transport/http/routes/matchmaking";
 import { attachWebSocket } from "../transport/ws";
 import { gameRouter } from "../transport/http/routes/game";
 import { cloudstorageRouter } from "../transport/http/routes/cloudstorage";
-import { gameServerRouter } from "../transport/http/routes/gameServer";
 import { PROFILE_IDS } from "../infrastructure/catalog/fortnite-6.31";
 import { profileLoader } from "../infrastructure/catalog/ProfileLoader";
 
@@ -83,7 +82,6 @@ app.use(accountRouter);
 app.use(contentRouter);
 app.use(gameRouter);
 app.use(cloudstorageRouter);
-app.use(gameServerRouter);
 app.use(mcpRouter);
 app.use(matchmakingRouter);
 

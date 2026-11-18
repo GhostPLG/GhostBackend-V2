@@ -34,6 +34,8 @@ const bannerTemplateId = (type: string, value: string): string => {
     : `${prefix}${value}`;
 };
 
+const isAccountId = (value: string): boolean => /^[0-9a-f]{32}$/i.test(value);
+
 const ownsBannerTemplate = (
   profile: Profile,
   type: string,
@@ -52,6 +54,9 @@ const loadOrSeedProfile = async (
   let profile = await profiles.load(accountId, profileId);
 
   if (profile.rvn === 0) {
+    console.warn(
+      `[mcp][seed] perfil ${profileId} da conta ${accountId} não existia — semeando perfil default silenciosamente`
+    );
     const seeded = seedProfile(accountId, profileId);
     const toSave: Profile = {
       ...seeded,
@@ -126,7 +131,26 @@ const resolveProfile = async (
     return null;
   }
 
-  const accountId = req.account!.accountId;
+  // Semântica do serviço Epic (é a que o Lawin usa e a que o servidor
+  // dedicado espera): o accountId vem do PATH, não do token. O DS consulta
+  // o perfil do jogador autenticando-se com credencial própria, então
+  // accountId do path é quem define o perfil servido.
+  const pathAccountId = req.params.accountId;
+  const accountId =
+    pathAccountId && isAccountId(pathAccountId)
+      ? pathAccountId.toLowerCase()
+      : req.account!.accountId;
+
+  if (
+    pathAccountId &&
+    pathAccountId.toLowerCase() !== req.account!.accountId.toLowerCase() &&
+    req.account!.accountId !== "client"
+  ) {
+    console.warn(
+      `[mcp][resolve] MISMATCH: accountId no path=${pathAccountId} | accountId do token=${req.account!.accountId} — servindo o perfil do PATH`
+    );
+  }
+
   const profile = await loadOrSeedProfile(accountId, profileId);
   return { profile, profileId };
 };
@@ -136,6 +160,13 @@ mcpRouter.post(
   requireAuth,
   async (req: AuthenticatedRequest, res, next: NextFunction) => {
     try {
+      console.log(
+        "[mcp] QueryProfile path=", req.params.accountId,
+        "token=", req.account!.accountId,
+        "profileId=", req.query.profileId,
+        "rvn=", req.query.rvn,
+        "ua=", req.get("user-agent")
+      );
       const t0 = performance.now();
       const ctx = await resolveProfile(req, res);
       const t1 = performance.now();

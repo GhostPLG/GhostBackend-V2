@@ -37,7 +37,23 @@ export const requireAuth = async (
   }
 
   try {
-    const payload = jwt.verify(token, env.jwtSecret) as { sub: string; dn: string };
+    const payload = jwt.verify(token, env.jwtSecret) as {
+      sub: string;
+      dn: string;
+      am?: string;
+    };
+
+    // Tokens client_credentials (sub fixo "client") não são usuários no banco.
+    // É como o servidor dedicado (Erbium/DS) se autentica no MCP: ele consulta
+    // o perfil do JOGADOR pelo accountId no path, então o token só precisa ser
+    // válido — o destino é definido pela rota, não pelo token.
+    if (payload.sub === "client") {
+      req.account = { accountId: "client", displayName: "client" };
+      console.log(`[auth] OK (client_credentials) | ${req.method} ${req.originalUrl}`);
+      next();
+      return;
+    }
+
     const user = await users.findByAccountId(payload.sub);
 
     if (!user) throw new Error("usuário inexistente");
