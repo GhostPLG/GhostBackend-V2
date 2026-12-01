@@ -3,7 +3,9 @@ import { Profile, ProfileItem } from "../../../domain/profile/Profile";
 import {
   ensureDailyQuests,
   updateDailyQuestProgress,
+  updateDailyQuestsFromMatchResult,
 } from "../../../domain/profile/commands";
+import type { DailyQuestMatchResult } from "../../../domain/profile/commands";
 import { getDailyQuests } from "../../../infrastructure/catalog/DailyQuests";
 import { seedProfile } from "../../../infrastructure/catalog/fortnite";
 import { ProfileRepository } from "../../../infrastructure/persistence/ProfileRepository";
@@ -17,6 +19,7 @@ const adapter = resolveAdapter(undefined);
 // mesma máquina (GAME_SERVER_IP=127.0.0.1) e consome estas rotas:
 //  - GET  .../snapshot       -> FetchPlayerCosmeticLoadout + LoadDailyQuestsFromSnapshot (FortGameMode.cpp)
 //  - POST .../quest-progress -> ReportDailyQuestProgress (FortQuestManager.cpp)
+//  - POST .../battleroyale/recordresults -> match-based daily quest objectives
 // ambientes distribuídos trocaria requireLoopback por segredo compartilhado
 // em header (ex.: X-GS-Secret), comparado com constant-time compare.
 
@@ -42,6 +45,22 @@ const requireLoopback = (
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isSafeCount = (value: unknown, maximum: number): value is number =>
+  typeof value === "number" &&
+  Number.isSafeInteger(value) &&
+  value >= 0 &&
+  value <= maximum;
+
+const resolvePlaylistMode = (
+  value: unknown
+): DailyQuestMatchResult["mode"] => {
+  const playlist = String(value ?? "").toLowerCase();
+  if (playlist === "2" || playlist.includes("solo")) return "solo";
+  if (playlist === "10" || playlist.includes("duo")) return "duo";
+  if (playlist === "9" || playlist.includes("squad")) return "squad";
+  return "other";
+};
 
 const getActiveLocker = (profile: Profile): ProfileItem | undefined => {
   const attributes = profile.stats.attributes;
@@ -161,6 +180,127 @@ gameServerRouter.get(
       }
 
       res.type("text/plain").send(encodeProfileSnapshot(profile));
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+gameServerRouter.post(
+  "/fortnite/api/game/v2/battleroyale/recordresults",
+  requireLoopback,
+  async (req, res, next) => {
+    try {
+      if (!adapter.supportsDailyQuests) {
+        return res
+          .status(410)
+          .json({ error: "Daily quests are disabled for this build" });
+      }
+
+      const body = req.body;
+      if (
+        !isRecord(body) ||
+        typeof body.matchId !== "string" ||
+        !/^[a-z0-9_-]{1,128}$/i.test(body.matchId) ||
+        !Array.isArray(body.results) ||
+        body.results.length > 100
+      ) {
+        return res.status(400).json({ error: "Invalid match results payload" });
+      }
+
+      const parsedResults: Array<{
+        accountId: string;
+        result: DailyQuestMatchResult;
+      }> = [];
+      for (const rawResult of body.results) {
+        if (
+          !isRecord(rawResult) ||
+          typeof rawResult.accountId !== "string" ||
+          !isAccountId(rawResult.accountId) ||
+          !isSafeCount(rawResult.place, 1000) ||
+          rawResult.place < 1 ||
+          !isSafeCount(rawResult.kills, 1000) ||
+          !isSafeCount(rawResult.secondsAlive, 24 * 60 * 60)
+        ) {
+          return res.status(400).json({ error: "Invalid player match result" });
+        }
+
+        const mode = resolvePlaylistMode(
+          rawResult.mode ?? rawResult.playlistId ?? body.playlistId
+        );
+        parsedResults.push({
+          accountId: rawResult.accountId,
+          result: {
+            matchId: body.matchId,
+            mode,
+            place: rawResult.place,
+            kills: rawResult.kills,
+          },
+        });
+      }
+
+      const noMatchRewards = (accountId: string): Record<string, unknown> => ({
+        accountId,
+        levelsGained: 0,
+        bookLevelsGained: 0,
+        totalSeasonXpGained: 0,
+        totalBookXpGained: 0,
+        prePenaltySeasonXpGained: 0,
+        xpMultipliers: [],
+        rewards: [],
+      });
+      const savedResults: Array<Record<string, unknown>> = [];
+      for (const { accountId, result } of parsedResults) {
+        let savedResult = false;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const profile = await profiles.load(accountId, "athena");
+          if (profile.rvn === 0) {
+            return res.status(404).json({ error: "Athena profile not found" });
+          }
+
+          const initialized = ensureDailyQuests(profile);
+          const baseProfile =
+            initialized.profileChanges.length > 0
+              ? initialized.changedProfile
+              : profile;
+          const progress = updateDailyQuestsFromMatchResult(
+            baseProfile,
+            result
+          );
+          if (!progress) {
+            return res.status(422).json({ error: "Match result is not valid" });
+          }
+
+          const profileChanges = [
+            ...initialized.profileChanges,
+            ...progress.profileChanges,
+          ];
+          if (profileChanges.length === 0) {
+            savedResults.push(noMatchRewards(accountId));
+            savedResult = true;
+            break;
+          }
+
+          const changedProfile =
+            progress.profileChanges.length > 0
+              ? progress.changedProfile
+              : baseProfile;
+          const saved = await profiles.saveIfRevision(
+            changedProfile,
+            profile.rvn
+          );
+          if (saved) {
+            savedResults.push(noMatchRewards(accountId));
+            savedResult = true;
+            break;
+          }
+        }
+        if (!savedResult) {
+          return res.status(409).json({ error: "Profile revision conflict" });
+        }
+      }
+
+      return res.json({ results: savedResults });
     } catch (error) {
       next(error);
     }

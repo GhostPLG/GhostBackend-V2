@@ -1316,6 +1316,11 @@ export const ensureDailyQuests = (
       lastLoginDay === today
         ? Number(questManager.dailyQuestRerolls ?? 0)
         : 1,
+    recentMatchResultIds: Array.isArray(questManager.recentMatchResultIds)
+      ? questManager.recentMatchResultIds.filter(
+          (matchId): matchId is string => typeof matchId === "string"
+        )
+      : [],
   };
   if (
     JSON.stringify(attributes.quest_manager) !==
@@ -1457,6 +1462,234 @@ export const updateDailyQuestProgress = (
   return {
     changedItemId: questId,
     changedProfile: updated,
+    profileChanges,
+  };
+};
+
+export interface DailyQuestMatchResult {
+  matchId: string;
+  mode: "solo" | "duo" | "squad" | "other";
+  place: number;
+  kills: number;
+}
+
+export const updateDailyQuestsFromMatchResult = (
+  profile: Profile,
+  result: DailyQuestMatchResult
+): McpCommandResult | null => {
+  if (
+    profile.profileId !== "athena" ||
+    !/^[a-z0-9_-]{1,128}$/i.test(result.matchId) ||
+    !Number.isSafeInteger(result.place) ||
+    result.place < 1 ||
+    !Number.isSafeInteger(result.kills) ||
+    result.kills < 0
+  ) {
+    return null;
+  }
+
+  const attributes = profile.stats.attributes;
+  const questManager = attributes.quest_manager;
+  if (!isRecord(questManager)) return null;
+  const processedMatchIds = Array.isArray(questManager.recentMatchResultIds)
+    ? questManager.recentMatchResultIds.filter(
+        (matchId): matchId is string => typeof matchId === "string"
+      )
+    : [];
+  if (processedMatchIds.includes(result.matchId)) {
+    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
+  }
+
+  const getProgressDelta = (objective: string): number => {
+    switch (objective) {
+      case "daily_athena_play_matches_v3":
+        return 1;
+      case "daily_athena_solo_top50":
+        return result.mode === "solo" && result.place <= 50 ? 1 : 0;
+      case "daily_athena_solo_top25_v2":
+        return result.mode === "solo" && result.place <= 25 ? 1 : 0;
+      case "daily_athena_squad_top12":
+        return result.mode === "squad" && result.place <= 12 ? 1 : 0;
+      case "daily_athena_squad_top6_v2":
+        return result.mode === "squad" && result.place <= 6 ? 1 : 0;
+      case "athena_daily_kill_players_v2":
+        return result.kills;
+      default:
+        return 0;
+    }
+  };
+
+  const updated = structuredClone(profile);
+  const profileChanges: ProfileChange[] = [];
+  let firstChangedItemId: string | null = null;
+  const definitions = getDailyQuestDefinitionsForProfile(updated);
+  const definitionsByTemplate = new Map(
+    definitions.map((definition) => [
+      definition.templateId.toLowerCase(),
+      definition,
+    ])
+  );
+  for (const [questId, quest] of Object.entries(updated.items)) {
+    if (
+      !quest.templateId.toLowerCase().startsWith("quest:athenadaily") ||
+      quest.attributes.quest_state !== "Active"
+    ) {
+      continue;
+    }
+    const definition = definitionsByTemplate.get(
+      quest.templateId.toLowerCase()
+    );
+    if (!definition) continue;
+
+    for (const objective of definition.objectives) {
+      const progressAttribute = `completion_${objective}`;
+      const currentProgress = quest.attributes[progressAttribute];
+      const target = definition.targets?.[objective];
+      const delta = getProgressDelta(objective);
+      if (
+        delta <= 0 ||
+        typeof currentProgress !== "number" ||
+        !Number.isSafeInteger(currentProgress) ||
+        currentProgress < 0 ||
+        target === undefined
+      ) {
+        continue;
+      }
+
+      const nextProgress = Math.min(target, currentProgress + delta);
+      if (nextProgress === currentProgress) continue;
+      quest.attributes[progressAttribute] = nextProgress;
+      profileChanges.push({
+        changeType: "itemAttrChanged",
+        itemId: questId,
+        attributeName: progressAttribute,
+        attributeValue: nextProgress,
+      });
+      if (firstChangedItemId === null) firstChangedItemId = questId;
+
+      if (nextProgress >= target) {
+        const changedAt = new Date().toISOString();
+        quest.attributes.quest_state = "Completed";
+        quest.attributes.last_state_change_time = changedAt;
+        profileChanges.push(
+          {
+            changeType: "itemAttrChanged",
+            itemId: questId,
+            attributeName: "quest_state",
+            attributeValue: "Completed",
+          },
+          {
+            changeType: "itemAttrChanged",
+            itemId: questId,
+            attributeName: "last_state_change_time",
+            attributeValue: changedAt,
+          }
+        );
+        break;
+      }
+    }
+  }
+
+  const nextProcessedMatchIds = [...processedMatchIds, result.matchId].slice(
+    -500
+  );
+  const nextQuestManager = {
+    ...questManager,
+    recentMatchResultIds: nextProcessedMatchIds,
+  };
+  updated.stats.attributes.quest_manager = nextQuestManager;
+  profileChanges.push({
+    changeType: "statModified",
+    name: "quest_manager",
+    value: nextQuestManager,
+  });
+  bumpRevision(updated);
+  return {
+    changedItemId: firstChangedItemId,
+    changedProfile: updated,
+    profileChanges,
+  };
+};
+
+const matchResultObjectives = new Set([
+  "daily_athena_play_matches_v3",
+  "daily_athena_solo_top50",
+  "daily_athena_solo_top25_v2",
+  "daily_athena_squad_top12",
+  "daily_athena_squad_top6_v2",
+  "athena_daily_kill_players_v2",
+]);
+
+export interface DailyQuestObjectiveAdvance {
+  statName: string;
+  count: number;
+}
+
+export const advanceDailyQuestObjectives = (
+  profile: Profile,
+  advances: DailyQuestObjectiveAdvance[]
+): McpCommandResult | null => {
+  if (profile.profileId !== "athena" || !Array.isArray(advances)) return null;
+
+  let updatedProfile = profile;
+  const profileChanges: ProfileChange[] = [];
+  let firstChangedItemId: string | null = null;
+  const definitionsByTemplate = new Map(
+    getDailyQuestDefinitionsForProfile(profile).map((definition) => [
+      definition.templateId.toLowerCase(),
+      definition,
+    ])
+  );
+  for (const advance of advances) {
+    if (
+      !isRecord(advance) ||
+      typeof advance.statName !== "string" ||
+      !/^[a-z0-9_]+$/i.test(advance.statName) ||
+      !Number.isSafeInteger(advance.count) ||
+      advance.count <= 0 ||
+      advance.count > 0x7fffffff
+    ) {
+      return null;
+    }
+
+    const objective = advance.statName.toLowerCase();
+    if (matchResultObjectives.has(objective)) continue;
+    const questEntries = Object.entries(updatedProfile.items);
+    for (const [questId, quest] of questEntries) {
+      if (quest.attributes.quest_state !== "Active") continue;
+      const definition = definitionsByTemplate.get(
+        quest.templateId.toLowerCase()
+      );
+      if (!definition?.objectives.includes(objective)) continue;
+
+      const currentProgress = quest.attributes[`completion_${objective}`];
+      if (
+        typeof currentProgress !== "number" ||
+        !Number.isSafeInteger(currentProgress) ||
+        currentProgress < 0 ||
+        currentProgress + advance.count > 0x7fffffff
+      ) {
+        continue;
+      }
+      const result = updateDailyQuestProgress(
+        updatedProfile,
+        questId,
+        objective,
+        currentProgress + advance.count
+      );
+      if (!result || result.profileChanges.length === 0) continue;
+      updatedProfile = result.changedProfile;
+      profileChanges.push(...result.profileChanges);
+      if (firstChangedItemId === null) firstChangedItemId = questId;
+    }
+  }
+
+  if (profileChanges.length === 0) {
+    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
+  }
+  return {
+    changedItemId: firstChangedItemId,
+    changedProfile: updatedProfile,
     profileChanges,
   };
 };

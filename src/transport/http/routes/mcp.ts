@@ -15,6 +15,7 @@ import {
 } from "../../../domain/profile/Profile";
 import {
   equipBattleRoyaleCustomization,
+  advanceDailyQuestObjectives,
   claimDailyQuestReward,
   ensureDailyQuests,
   markItemsSeen,
@@ -38,6 +39,9 @@ const logProfileQuery = createConsecutiveLogFilter();
 const logProfileQueryTiming = createConsecutiveLogFilter();
 const logQuestReward = createConsecutiveLogFilter();
 const logBattlePassReconcile = createConsecutiveLogFilter();
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const bannerTemplateId = (type: string, value: string): string => {
   const prefix = `${type}:`;
@@ -1436,6 +1440,73 @@ mcpRouter.post(
 
     if (command === "QueryProfile") {
       return res.json(fullProfileUpdate(ctx.profile));
+    }
+
+    if (command === "UpdateQuests" || command === "EndBattleRoyaleGame") {
+      if (
+        ctx.profileId !== "athena" ||
+        !ctx.adapter.supportsDailyQuests
+      ) {
+        return res.json(deltaUpdate(ctx.profile, ctx.profile.rvn, []));
+      }
+
+      const updates = req.body?.advance ?? [];
+      if (!Array.isArray(updates) || updates.length > 200) {
+        return res.status(400).json({ error: "Invalid quest advances" });
+      }
+      const advances: Array<{ statName: string; count: number }> = [];
+      for (const update of updates) {
+        if (
+          !isRecord(update) ||
+          typeof update.statName !== "string" ||
+          !/^[a-z0-9_]+$/i.test(update.statName) ||
+          typeof update.count !== "number" ||
+          !Number.isSafeInteger(update.count) ||
+          update.count <= 0 ||
+          update.count > 0x7fffffff
+        ) {
+          return res.status(400).json({ error: "Invalid quest advances" });
+        }
+        advances.push({
+          statName: update.statName,
+          count: update.count,
+        });
+      }
+      let profile = ctx.profile;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (attempt > 0) {
+          profile = await profiles.load(req.params.accountId, "athena");
+        }
+        const result = advanceDailyQuestObjectives(profile, advances);
+        if (!result) {
+          return res.status(422).json({ error: "Quest advances are invalid" });
+        }
+        if (result.profileChanges.length === 0) {
+          return res.json(deltaUpdate(profile, profile.rvn, []));
+        }
+
+        const saved = await profiles.saveIfRevision(
+          result.changedProfile,
+          profile.rvn
+        );
+        if (!saved) continue;
+
+        console.log(
+          `[quest] server advances persisted | account=${req.params.accountId}` +
+            ` | command=${command} | updates=${advances.length}` +
+            ` | changes=${result.profileChanges.length}`
+        );
+        return res.json(
+          deltaUpdate(saved, profile.rvn, result.profileChanges)
+        );
+      }
+      return epicError(
+        res,
+        409,
+        "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+        "Quest progress changed. Retry the update.",
+        12813
+      );
     }
 
     res.json(deltaUpdate(ctx.profile, ctx.profile.rvn, []));
