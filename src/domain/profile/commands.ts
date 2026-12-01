@@ -238,6 +238,39 @@ const takeLegacyBattleStars = (
   return earnedQuantity;
 };
 
+export const migrateLegacyBattleStarsToPass = (
+  profile: Profile,
+  currencyProfile: Profile,
+  table: BattlePassRewardTable
+): {
+  changedProfile: Profile;
+  profileChanges: ProfileChange[];
+  changedCurrencyProfile: Profile;
+  currencyProfileChanges: ProfileChange[];
+  starsAwarded: number;
+} => {
+  const changedProfile = structuredClone(profile);
+  const changedCurrencyProfile = structuredClone(currencyProfile);
+  const profileChanges: ProfileChange[] = [];
+  const currencyProfileChanges: ProfileChange[] = [];
+  const starsAwarded = takeLegacyBattleStars(
+    changedCurrencyProfile,
+    currencyProfileChanges
+  );
+  if (starsAwarded > 0) {
+    grantBattlePassStars(changedProfile, profileChanges, table, starsAwarded);
+    bumpRevision(changedProfile);
+    bumpRevision(changedCurrencyProfile);
+  }
+  return {
+    changedProfile,
+    profileChanges,
+    changedCurrencyProfile,
+    currencyProfileChanges,
+    starsAwarded,
+  };
+};
+
 const grantSeasonXpToProfile = (
   profile: Profile,
   table: BattlePassRewardTable,

@@ -18,6 +18,7 @@ import {
   claimDailyQuestReward,
   ensureDailyQuests,
   markItemsSeen,
+  migrateLegacyBattleStarsToPass,
   purchaseCatalogOffer,
   reconcileBattlePassRewards,
   rerollDailyQuest,
@@ -292,6 +293,86 @@ mcpRouter.post(
       if (
         ctx.adapter.supportsBattlePass &&
         ctx.profileId === "athena" &&
+        ctx.adapter.season === 2
+      ) {
+        const currencyProfile = await loadOrSeedProfile(
+          req.params.accountId,
+          "profile0",
+          ctx.adapter
+        );
+        const migration = migrateLegacyBattleStarsToPass(
+          profile,
+          currencyProfile,
+          getBattlePassRewardTable(ctx.adapter.season)
+        );
+        if (migration.starsAwarded > 0) {
+          const savedCurrency = await profiles.saveIfRevision(
+            migration.changedCurrencyProfile,
+            currencyProfile.rvn
+          );
+          if (!savedCurrency) {
+            return epicError(
+              res,
+              409,
+              "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+              "The Battle Star balance changed. Retry loading the Battle Pass.",
+              12813
+            );
+          }
+
+          const savedAthena = await profiles.saveIfRevision(
+            migration.changedProfile,
+            profile.rvn
+          );
+          if (!savedAthena) {
+            const restoredCurrency = structuredClone(currencyProfile);
+            restoredCurrency.rvn = savedCurrency.rvn + 1;
+            restoredCurrency.commandRevision =
+              savedCurrency.commandRevision + 1;
+            restoredCurrency.updatedAt = new Date().toISOString();
+            const restored = await profiles.saveIfRevision(
+              restoredCurrency,
+              savedCurrency.rvn
+            );
+            if (!restored) {
+              console.error(
+                `[battlepass] CRITICAL: failed to roll back legacy star migration for ${req.account!.accountId}`
+              );
+              return epicError(
+                res,
+                500,
+                "errors.com.epicgames.fortnite.purchase_failed",
+                "The Battle Star migration could not be completed safely. Contact the server administrator.",
+                12800
+              );
+            }
+            return epicError(
+              res,
+              409,
+              "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+              "The athena profile changed. Retry loading the Battle Pass.",
+              12813
+            );
+          }
+
+          profile = savedAthena;
+          savedCurrencyProfile = savedCurrency;
+          currencyProfileForUpdate = currencyProfile;
+          currencyProfileChangesForUpdate = [
+            {
+              changeType: "fullProfileUpdate",
+              profile: savedCurrency,
+            },
+          ];
+          console.log(
+            `[battlepass] migrated legacy stars | account=${req.account!.accountId} | stars=${migration.starsAwarded} | tier=${profile.stats.attributes.book_level} | progress=${profile.stats.attributes.book_xp}`
+          );
+        }
+      }
+
+      if (
+        ctx.adapter.supportsBattlePass &&
+        ctx.profileId === "athena" &&
         profile.stats.attributes.book_purchased === true &&
         profile.stats.attributes.season_num === ctx.adapter.season
       ) {
@@ -326,9 +407,18 @@ mcpRouter.post(
             );
           }
           savedCurrencyProfile = savedCurrency;
-          currencyProfileForUpdate = currencyProfile;
-          currencyProfileChangesForUpdate =
-            rewardResult.commonCoreChanges;
+          if (currencyProfileForUpdate) {
+            currencyProfileChangesForUpdate = [
+              {
+                changeType: "fullProfileUpdate",
+                profile: savedCurrency,
+              },
+            ];
+          } else {
+            currencyProfileForUpdate = currencyProfile;
+            currencyProfileChangesForUpdate =
+              rewardResult.commonCoreChanges;
+          }
         }
 
         if (rewardResult.athenaChanges.length > 0) {
