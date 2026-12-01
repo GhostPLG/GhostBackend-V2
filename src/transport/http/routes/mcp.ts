@@ -857,31 +857,37 @@ mcpRouter.post(
 
         logClaimOutcome("persisted");
 
-        const response = {
-          ...deltaUpdate(saved, profile.rvn, result.profileChanges),
-          notifications: [
-            {
-              type: "questClaim",
-              primary: true,
-              questId: result.questTemplateId,
-              lootResult: { items: result.lootItems },
-            },
-          ],
-          ...(result.currencyProfileChanges.length > 0
+        const notifications = [
+          {
+            type: "questClaim",
+            primary: true,
+            questId: result.questTemplateId,
+            lootResult: { items: result.lootItems },
+          },
+        ];
+        const response =
+          result.currencyProfileChanges.length > 0
             ? {
+                ...deltaUpdate(
+                  savedCurrencyProfile,
+                  currencyProfile.rvn,
+                  result.currencyProfileChanges
+                ),
+                notifications,
                 multiUpdate: [
                   {
-                    profileRevision: savedCurrencyProfile.rvn,
-                    profileId: savedCurrencyProfile.profileId,
-                    profileChangesBaseRevision: currencyProfile.rvn,
-                    profileChanges: result.currencyProfileChanges,
-                    profileCommandRevision:
-                      savedCurrencyProfile.commandRevision,
+                    profileRevision: saved.rvn,
+                    profileId: saved.profileId,
+                    profileChangesBaseRevision: profile.rvn,
+                    profileChanges: result.profileChanges,
+                    profileCommandRevision: saved.commandRevision,
                   },
                 ],
               }
-            : {}),
-        };
+            : {
+                ...deltaUpdate(saved, profile.rvn, result.profileChanges),
+                notifications,
+              };
         return res.json(response);
       }
 
