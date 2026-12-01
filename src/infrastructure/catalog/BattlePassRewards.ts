@@ -92,6 +92,7 @@ export const getBattlePassRewardTable = (
   const battleBundleOfferId = parsed.battleBundleOfferId;
   const battlePassOfferId = parsed.battlePassOfferId;
   const tierOfferId = parsed.tierOfferId;
+  const battleStarsPerTier = parsed.battleStarsPerTier;
   if (
     battleBundleOfferId !== undefined &&
     (typeof battleBundleOfferId !== "string" || !battleBundleOfferId)
@@ -106,6 +107,13 @@ export const getBattlePassRewardTable = (
   if (typeof tierOfferId !== "string" || !tierOfferId) {
     throw new Error("Invalid tierOfferId in Battle Pass reward configuration");
   }
+  if (
+    typeof battleStarsPerTier !== "number" ||
+    !Number.isSafeInteger(battleStarsPerTier) ||
+    battleStarsPerTier <= 0
+  ) {
+    throw new Error("Invalid battleStarsPerTier in Battle Pass reward configuration");
+  }
 
   const paidRewards = validateRewardTiers(parsed.paidRewards, "paidRewards");
   const freeRewards = validateRewardTiers(parsed.freeRewards, "freeRewards");
@@ -117,6 +125,7 @@ export const getBattlePassRewardTable = (
     ...(typeof battleBundleOfferId === "string" ? { battleBundleOfferId } : {}),
     battlePassOfferId,
     tierOfferId,
+    battleStarsPerTier,
     seasonXpToNextLevel: validateSeasonXpCurve(
       parsed.seasonXpToNextLevel,
       season

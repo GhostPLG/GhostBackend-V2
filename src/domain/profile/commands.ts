@@ -23,6 +23,7 @@ export type DailyQuestClaimResult =
       currencyProfileChanges: ProfileChange[];
       questTemplateId: string;
       lootItems: Array<Record<string, unknown>>;
+      battleStarsAwarded: number;
     }
   | {
       ok: false;
@@ -45,6 +46,7 @@ export interface BattlePassRewardTable {
   battleBundleOfferId?: string;
   battlePassOfferId: string;
   tierOfferId: string;
+  battleStarsPerTier: number;
   seasonXpToNextLevel: number[];
   paidRewards: BattlePassRewardTier[];
   freeRewards: BattlePassRewardTier[];
@@ -167,65 +169,73 @@ const setStatChange = (
 const BATTLE_STAR_TEMPLATE = "AccountResource:AthenaSeasonalBP";
 const LEGACY_BATTLE_STAR_SEED = 1_000_000;
 
-const grantBattleStars = (
+const grantBattlePassStars = (
   profile: Profile,
   changes: ProfileChange[],
+  table: BattlePassRewardTable,
   quantity: number
-): Record<string, unknown> | undefined => {
+): void => {
   if (!Number.isSafeInteger(quantity) || quantity < 0) {
     throw new Error("Invalid Battle Pass star quantity");
   }
-  if (quantity === 0) return undefined;
+  if (quantity === 0) return;
 
+  const attributes = profile.stats.attributes;
+  const maxTier = Math.max(table.paidRewards.length, table.freeRewards.length);
+  const currentTier = attributes.book_level ?? 1;
+  const currentStars = attributes.book_xp ?? 0;
+  if (
+    maxTier < 1 ||
+    typeof currentTier !== "number" ||
+    !Number.isSafeInteger(currentTier) ||
+    currentTier < 1 ||
+    currentTier > maxTier ||
+    typeof currentStars !== "number" ||
+    !Number.isSafeInteger(currentStars) ||
+    currentStars < 0 ||
+    !Number.isSafeInteger(currentStars + quantity)
+  ) {
+    throw new Error("Invalid Battle Pass star progress");
+  }
+
+  let tier = currentTier;
+  let stars = currentStars + quantity;
+  while (tier < maxTier && stars >= table.battleStarsPerTier) {
+    stars -= table.battleStarsPerTier;
+    tier += 1;
+  }
+  if (tier === maxTier) stars = 0;
+
+  attributes.book_level = tier;
+  attributes.book_xp = stars;
+  setStatChange(changes, "book_level", tier);
+  setStatChange(changes, "book_xp", stars);
+};
+
+const takeLegacyBattleStars = (
+  profile: Profile,
+  changes: ProfileChange[]
+): number => {
   const itemId = Object.keys(profile.items).find(
     (id) =>
       profile.items[id].templateId.toLowerCase() ===
       BATTLE_STAR_TEMPLATE.toLowerCase()
   );
-  if (itemId) {
-    const item = profile.items[itemId];
-    // Older profile0 seeds gave this resource a non-playable 1,000,000 stack.
-    const earnedQuantity =
-      item.quantity >= LEGACY_BATTLE_STAR_SEED
-        ? item.quantity - LEGACY_BATTLE_STAR_SEED
-        : item.quantity;
-    const newQuantity = earnedQuantity + quantity;
-    if (!Number.isSafeInteger(newQuantity)) {
-      throw new Error("Invalid Battle Pass star quantity");
-    }
-    item.quantity = newQuantity;
-    setQuantityChange(changes, itemId, newQuantity);
-    return {
-      itemType: item.templateId,
-      itemGuid: itemId,
-      itemProfile: profile.profileId,
-      quantity,
-    };
-  }
+  if (!itemId) return 0;
 
-  const item = {
-    templateId: BATTLE_STAR_TEMPLATE,
-    attributes: {
-      max_level_bonus: 0,
-      level: 1,
-      item_seen: true,
-      xp: 0,
-      favorite: false,
-    },
-    quantity,
-  };
-  profile.items[BATTLE_STAR_TEMPLATE] = item;
-  changes.push({
-    changeType: "itemAdded",
-    itemId: BATTLE_STAR_TEMPLATE,
-    item,
-  });
-  return {
-    itemType: BATTLE_STAR_TEMPLATE,
-    itemGuid: BATTLE_STAR_TEMPLATE,
-    itemProfile: profile.profileId,
-    quantity,
-  };
+  const item = profile.items[itemId];
+  if (!Number.isSafeInteger(item.quantity) || item.quantity < 0) {
+    throw new Error("Invalid legacy Battle Pass star balance");
+  }
+  const earnedQuantity =
+    item.quantity >= LEGACY_BATTLE_STAR_SEED
+      ? item.quantity - LEGACY_BATTLE_STAR_SEED
+      : item.quantity;
+  if (earnedQuantity === 0) return 0;
+
+  item.quantity = 0;
+  setQuantityChange(changes, itemId, 0);
+  return earnedQuantity;
 };
 
 const grantSeasonXpToProfile = (
@@ -357,10 +367,12 @@ const grantBattlePassRewards = (
       .startsWith("homebasebannericon:");
     const isBattleStarReward =
       templateId.toLowerCase() === BATTLE_STAR_TEMPLATE.toLowerCase();
-    const targetProfile =
-      isMtxReward || isHomebaseBanner || isBattleStarReward
-        ? commonCore
-        : athena;
+    if (isBattleStarReward) {
+      grantBattlePassStars(athena, athenaChanges, table, quantity);
+      return;
+    }
+
+    const targetProfile = isMtxReward || isHomebaseBanner ? commonCore : athena;
     const targetChanges =
       targetProfile === commonCore ? commonCoreChanges : athenaChanges;
     const existingId = Object.keys(targetProfile.items).find(
@@ -532,7 +544,7 @@ const grantBattlePassRewards = (
               quantity,
               athenaChanges
             );
-            grantBattleStars(commonCore, commonCoreChanges, levelStars);
+            grantBattlePassStars(athena, athenaChanges, table, levelStars);
             claims.push(xpClaimKey);
             claimed.add(xpClaimKey);
           }
@@ -1427,29 +1439,20 @@ export const claimDailyQuestReward = (
   if (!definition) {
     return { ok: false, reason: "quest_not_found" };
   }
-  if (quest.attributes.quest_state === "Claimed") {
-    return {
-      ok: true,
-      changedProfile: profile,
-      profileChanges: [],
-      changedCurrencyProfile: currencyProfile,
-      currencyProfileChanges: [],
-      questTemplateId: quest.templateId,
-      lootItems: [],
-    };
-  }
+  const alreadyClaimed = quest.attributes.quest_state === "Claimed";
   if (
-    quest.attributes.quest_state !== "Completed" ||
-    definition.objectives.some((objective) => {
-      const target = definition.targets?.[objective];
-      const progress = quest.attributes[`completion_${objective}`];
-      return (
-        target === undefined ||
-        typeof progress !== "number" ||
-        !Number.isSafeInteger(progress) ||
-        progress < target
-      );
-    })
+    !alreadyClaimed &&
+    (quest.attributes.quest_state !== "Completed" ||
+      definition.objectives.some((objective) => {
+        const target = definition.targets?.[objective];
+        const progress = quest.attributes[`completion_${objective}`];
+        return (
+          target === undefined ||
+          typeof progress !== "number" ||
+          !Number.isSafeInteger(progress) ||
+          progress < target
+        );
+      }))
   ) {
     return { ok: false, reason: "quest_not_completed" };
   }
@@ -1464,6 +1467,36 @@ export const claimDailyQuestReward = (
     season === 2 ? "profile0" : "common_core";
   if (currencyProfile.profileId !== expectedCurrencyProfileId) {
     return { ok: false, reason: "reward_unavailable" };
+  }
+  if (alreadyClaimed) {
+    const updated = structuredClone(profile);
+    const updatedCurrencyProfile = structuredClone(currencyProfile);
+    const profileChanges: ProfileChange[] = [];
+    const currencyProfileChanges: ProfileChange[] = [];
+    const legacyBattleStars = takeLegacyBattleStars(
+      updatedCurrencyProfile,
+      currencyProfileChanges
+    );
+    if (legacyBattleStars > 0) {
+      grantBattlePassStars(
+        updated,
+        profileChanges,
+        table,
+        legacyBattleStars
+      );
+      bumpRevision(updated);
+      bumpRevision(updatedCurrencyProfile);
+    }
+    return {
+      ok: true,
+      changedProfile: updated,
+      profileChanges,
+      changedCurrencyProfile: updatedCurrencyProfile,
+      currencyProfileChanges,
+      questTemplateId: quest.templateId,
+      lootItems: [],
+      battleStarsAwarded: legacyBattleStars,
+    };
   }
 
   const seasonalXpTemplate = SEASONAL_XP_TEMPLATE.toLowerCase();
@@ -1521,6 +1554,10 @@ export const claimDailyQuestReward = (
   const lootItems: Array<Record<string, unknown>> = [];
   const updatedCurrencyProfile = structuredClone(currencyProfile);
   const currencyProfileChanges: ProfileChange[] = [];
+  const legacyBattleStars = takeLegacyBattleStars(
+    updatedCurrencyProfile,
+    currencyProfileChanges
+  );
   const levelStars = grantSeasonXpToProfile(
     updated,
     table,
@@ -1528,14 +1565,14 @@ export const claimDailyQuestReward = (
     xpQuantity,
     profileChanges
   );
-  const battleStarLoot = grantBattleStars(
-    updatedCurrencyProfile,
-    currencyProfileChanges,
-    questBattleStars + levelStars
+  const battleStarsAwarded =
+    legacyBattleStars + questBattleStars + levelStars;
+  grantBattlePassStars(
+    updated,
+    profileChanges,
+    table,
+    battleStarsAwarded
   );
-  if (battleStarLoot) {
-    lootItems.push(battleStarLoot);
-  }
 
   const stateChangedAt = new Date().toISOString();
   updatedQuest.attributes.quest_state = "Claimed";
@@ -1567,6 +1604,7 @@ export const claimDailyQuestReward = (
     currencyProfileChanges,
     questTemplateId: quest.templateId,
     lootItems,
+    battleStarsAwarded,
   };
 };
 

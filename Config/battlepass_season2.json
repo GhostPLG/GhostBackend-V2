@@ -1,6 +1,7 @@
 {
   "battlePassOfferId": "C3BA14F04F4D56FC1D490F8011B56553",
   "tierOfferId": "F86AC2ED4B3EA4B2D65EF1B2629572A0",
+  "battleStarsPerTier": 10,
   "seasonXpToNextLevel": [
     100, 200, 300, 400, 750, 850, 950, 1050, 1150, 1250,
     1350, 1450, 1550, 1650, 1750, 1850, 1950, 2050, 2150, 2300,

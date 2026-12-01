@@ -776,27 +776,24 @@ mcpRouter.post(
             28004
           );
         }
-        const battleStarReward = result.lootItems.find(
-          (item) =>
-            typeof item.itemType === "string" &&
-            item.itemType.toLowerCase() ===
-              "accountresource:athenaseasonalbp"
-        );
         const getBattleStarBalance = (target: Profile): number | "missing" =>
           Object.values(target.items).find(
             (item) =>
               item.templateId.toLowerCase() ===
               "accountresource:athenaseasonalbp"
           )?.quantity ?? "missing";
+        const getBattlePassProgress = (target: Profile): string =>
+          `${target.stats.attributes.book_level ?? 1}/${target.stats.attributes.book_xp ?? 0}`;
         const logClaimOutcome = (status: string): void => {
           const message =
             `[quest] reward ${status} | account=${req.account!.accountId}` +
             ` | tier=${profile.stats.attributes.book_level}` +
             ` | level=${profile.stats.attributes.level}->${result.changedProfile.stats.attributes.level}` +
             ` | xp=${profile.stats.attributes.xp}->${result.changedProfile.stats.attributes.xp}` +
-            ` | stars=${battleStarReward?.quantity ?? 0}` +
+            ` | stars=${result.battleStarsAwarded}` +
+            ` | pass=${getBattlePassProgress(profile)}->${getBattlePassProgress(result.changedProfile)}` +
             ` | balance=${getBattleStarBalance(currencyProfile)}->${getBattleStarBalance(result.changedCurrencyProfile)}` +
-            ` | profile=${currencyProfile.profileId}`;
+            " | profile=athena | legacyProfile=profile0";
           logQuestReward(message, message);
         };
         if (result.profileChanges.length === 0) {
