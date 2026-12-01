@@ -7,13 +7,23 @@ import {
   emptyProfile,
 } from "./Profile";
 import { v4 as uuid } from "uuid";
-import { getSeason6DailyQuests } from "../../infrastructure/catalog/DailyQuests";
+import { getDailyQuests } from "../../infrastructure/catalog/DailyQuests";
 
 export interface McpCommandResult {
   changedItemId: string | null;
   changedProfile: Profile;
   profileChanges: ProfileChange[];
 }
+
+const getDailyQuestDefinitionsForProfile = (
+  profile: Profile
+): ReturnType<typeof getDailyQuests> => {
+  const season = profile.stats.attributes.season_num;
+  if (typeof season !== "number" || !Number.isSafeInteger(season)) {
+    throw new Error("Athena profile has an invalid season_num for daily quests");
+  }
+  return getDailyQuests(season);
+};
 
 export type BattlePassRewardTier = Record<string, number>;
 
@@ -994,25 +1004,36 @@ export const ensureDailyQuests = (
     typeof questManager.dailyLoginInterval === "string"
       ? questManager.dailyLoginInterval.slice(0, 10)
       : "";
+  const dailyQuestDefinitions = getDailyQuestDefinitionsForProfile(profile);
+  const supportedTemplates = new Set(
+    dailyQuestDefinitions.map((quest) => quest.templateId.toLowerCase())
+  );
   const dailyQuestItems = Object.entries(updated.items).filter(([, item]) =>
     item.templateId.toLowerCase().startsWith("quest:athenadaily")
   );
   const profileChanges: ProfileChange[] = [];
 
+  for (const [itemId, item] of dailyQuestItems) {
+    if (!supportedTemplates.has(item.templateId.toLowerCase())) {
+      delete updated.items[itemId];
+      profileChanges.push({ changeType: "itemRemoved", itemId });
+    }
+  }
+
   if (lastLoginDay !== today) {
-    for (const [itemId] of dailyQuestItems) {
+    for (const [itemId, item] of dailyQuestItems) {
+      if (!supportedTemplates.has(item.templateId.toLowerCase())) continue;
       delete updated.items[itemId];
       profileChanges.push({ changeType: "itemRemoved", itemId });
     }
   }
 
   const activeDailyQuests = Object.values(updated.items).filter((item) =>
-    item.templateId.toLowerCase().startsWith("quest:athenadaily")
+    supportedTemplates.has(item.templateId.toLowerCase())
   );
   const existingTemplates = new Set(
     activeDailyQuests.map((item) => item.templateId.toLowerCase())
   );
-  const dailyQuestDefinitions = getSeason6DailyQuests();
   const seed = `${profile.accountId}:${today}`;
   const candidates = dailyQuestDefinitions
     .filter((quest) => !existingTemplates.has(quest.templateId.toLowerCase()))
@@ -1132,7 +1153,7 @@ export const updateDailyQuestProgress = (
     };
   }
 
-  const definition = getSeason6DailyQuests().find(
+  const definition = getDailyQuestDefinitionsForProfile(profile).find(
     (candidate) =>
       candidate.templateId.toLowerCase() === quest.templateId.toLowerCase()
   );
@@ -1230,7 +1251,7 @@ export const rerollDailyQuest = (
       )
       .map(([, item]) => item.templateId.toLowerCase())
   );
-  const replacements = getSeason6DailyQuests()
+  const replacements = getDailyQuestDefinitionsForProfile(profile)
     .filter(
       (candidate) =>
         candidate.templateId.toLowerCase() !== quest.templateId.toLowerCase() &&

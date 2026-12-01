@@ -4,12 +4,14 @@ import {
   ensureDailyQuests,
   updateDailyQuestProgress,
 } from "../../../domain/profile/commands";
-import { getSeason6DailyQuests } from "../../../infrastructure/catalog/DailyQuests";
-import { seedProfile } from "../../../infrastructure/catalog/fortnite-6.31";
+import { getDailyQuests } from "../../../infrastructure/catalog/DailyQuests";
+import { seedProfile } from "../../../infrastructure/catalog/fortnite";
 import { ProfileRepository } from "../../../infrastructure/persistence/ProfileRepository";
+import { resolveAdapter } from "../../../domain/build/adapter";
 
 export const gameServerRouter = Router();
 const profiles = new ProfileRepository();
+const adapter = resolveAdapter(undefined);
 
 // ACESSO: loopback é INTENCIONAL. O GhostGS (servidor dedicado) roda na
 // mesma máquina (GAME_SERVER_IP=127.0.0.1) e consome estas rotas:
@@ -89,7 +91,9 @@ const encodeProfileSnapshot = (profile: Profile): string => {
     `glider=${getSlotItem(locker, "Glider")}`,
     `contrail=${getSlotItem(locker, "SkyDiveContrail")}`,
   ];
-  const questDefinitions = getSeason6DailyQuests();
+  const questDefinitions = adapter.supportsDailyQuests
+    ? getDailyQuests(adapter.season)
+    : [];
 
   for (const [itemId, item] of Object.entries(profile.items)) {
     if (item.attributes.quest_state !== "Active") continue;
@@ -130,7 +134,7 @@ gameServerRouter.get(
 
       let profile = await profiles.load(accountId, "athena");
       if (profile.rvn === 0) {
-        const seeded = seedProfile(accountId, "athena");
+        const seeded = seedProfile(accountId, "athena", adapter.season);
         const initialized: Profile = {
           ...seeded,
           rvn: 1,
@@ -141,16 +145,18 @@ gameServerRouter.get(
         profile = saved;
       }
 
-      const questResult = ensureDailyQuests(profile);
-      if (questResult.profileChanges.length > 0) {
-        const saved = await profiles.saveIfRevision(
-          questResult.changedProfile,
-          profile.rvn
-        );
-        if (!saved) {
-          return res.status(409).json({ error: "Profile revision conflict" });
+      if (adapter.supportsDailyQuests) {
+        const questResult = ensureDailyQuests(profile);
+        if (questResult.profileChanges.length > 0) {
+          const saved = await profiles.saveIfRevision(
+            questResult.changedProfile,
+            profile.rvn
+          );
+          if (!saved) {
+            return res.status(409).json({ error: "Profile revision conflict" });
+          }
+          profile = saved;
         }
-        profile = saved;
       }
 
       res.type("text/plain").send(encodeProfileSnapshot(profile));
@@ -165,6 +171,12 @@ gameServerRouter.post(
   requireLoopback,
   async (req, res, next) => {
     try {
+      if (!adapter.supportsDailyQuests) {
+        return res
+          .status(410)
+          .json({ error: "Daily quests are disabled for this build" });
+      }
+
       const { accountId } = req.params;
       const { questId, templateId, objective, progress, completed = false } =
         req.body ?? {};

@@ -6,19 +6,30 @@ export interface DailyQuestDefinition {
   objectives: string[];
 }
 
-const configPath = path.join(
-  __dirname,
-  "..",
-  "..",
-  "..",
-  "Config",
-  "daily_quests_season6.json"
-);
+const configFiles = new Map<number, string>([
+  [2, "daily_quests_season2.json"],
+  [6, "daily_quests_season6.json"],
+]);
 
-export const getSeason6DailyQuests = (): DailyQuestDefinition[] => {
+export const getDailyQuests = (season: number): DailyQuestDefinition[] => {
+  const configFile = configFiles.get(season);
+  if (!configFile) {
+    throw new Error(`Daily quests are not configured for season ${season}`);
+  }
+
+  const configPath = path.join(
+    __dirname,
+    "..",
+    "..",
+    "..",
+    "Config",
+    configFile
+  );
   const parsed: unknown = JSON.parse(fs.readFileSync(configPath, "utf-8"));
   if (!Array.isArray(parsed) || parsed.length < 3) {
-    throw new Error("Season 6 daily quest configuration must contain at least three quests");
+    throw new Error(
+      `Season ${season} daily quest configuration must contain at least three quests`
+    );
   }
 
   const seen = new Set<string>();
@@ -37,12 +48,16 @@ export const getSeason6DailyQuests = (): DailyQuestDefinition[] => {
           !/^[a-z0-9_]+$/i.test(objective)
       )
     ) {
-      throw new Error(`Invalid Season 6 daily quest definition at index ${index}`);
+      throw new Error(
+        `Invalid Season ${season} daily quest definition at index ${index}`
+      );
     }
 
     const templateKey = entry.templateId.toLowerCase();
     if (seen.has(templateKey)) {
-      throw new Error(`Duplicate Season 6 daily quest: ${entry.templateId}`);
+      throw new Error(
+        `Duplicate Season ${season} daily quest: ${entry.templateId}`
+      );
     }
     seen.add(templateKey);
     return {

@@ -129,16 +129,17 @@ const loadOrSeedProfile = async (
   if (profileId === "athena") {
     const attributes = profile.stats.attributes;
     const seasonChanged = attributes.season_num !== adapter.season;
-    const dailyQuestIds = adapter.supportsDailyQuests
-      ? []
-      : Object.entries(profile.items)
-          .filter(([, item]) =>
-            /^Quest:AthenaDaily/i.test(item.templateId)
-          )
-          .map(([itemId]) => itemId);
+    const dailyQuestIds =
+      seasonChanged || !adapter.supportsDailyQuests
+        ? Object.entries(profile.items)
+            .filter(([, item]) =>
+              /^Quest:AthenaDaily/i.test(item.templateId)
+            )
+            .map(([itemId]) => itemId)
+        : [];
     const questManager = attributes.quest_manager;
     const questManagerNeedsReset =
-      !adapter.supportsDailyQuests &&
+      (seasonChanged || !adapter.supportsDailyQuests) &&
       typeof questManager === "object" &&
       questManager !== null &&
       Object.keys(questManager).length > 0;
@@ -162,7 +163,7 @@ const loadOrSeedProfile = async (
       const updatedAttributes = updatedProfile.stats.attributes;
       updatedAttributes.season_num = adapter.season;
       for (const itemId of dailyQuestIds) delete updatedProfile.items[itemId];
-      if (!adapter.supportsDailyQuests) {
+      if (seasonChanged || !adapter.supportsDailyQuests) {
         updatedAttributes.quest_manager = {};
       }
       if (
@@ -669,12 +670,12 @@ mcpRouter.post(
       const ctx = await resolveProfile(req, res);
       if (!ctx) return;
       const questId = req.body?.questId;
-      if (!ctx.adapter.supportsDailyQuests) {
+      if (!ctx.adapter.supportsDailyQuestReroll) {
         return epicError(
           res,
           410,
           "errors.com.epicgames.modules.gamesubcatalog.purchase_not_allowed",
-          "Daily quests are disabled for this build.",
+          "Daily quest reroll is disabled for this build.",
           28004
         );
       }
