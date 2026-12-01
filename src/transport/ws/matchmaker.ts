@@ -1,7 +1,7 @@
 import WebSocket from "ws";
 import { v4 as uuid } from "uuid";
 import { env } from "../../bootstrap/env";
-import { registerSession } from "../http/routes/matchmaking";
+import { getLastContext, registerSession } from "../http/routes/matchmaking";
 
 interface MatchSession {
   ticketId: string;
@@ -28,7 +28,8 @@ export const handleMatchmaker = (
   region = "NAE"
 ): void => {
   const session: MatchSession = {
-    ticketId: uuid().replace(/-/g, ""),
+    ticketId:
+      getLastContext(accountId)?.ticketId ?? uuid().replace(/-/g, ""),
     matchId: uuid().replace(/-/g, ""),
     sessionId: uuid().replace(/-/g, ""),
     accountId,
@@ -43,6 +44,14 @@ export const handleMatchmaker = (
   ws.on("message", (raw) => {
     const text = raw.toString();
     console.log("[mm] ← RAW:", text.slice(0, 300));
+
+    if (text.trim().toLowerCase() === "ping") {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send("pong");
+        console.log("[mm] → RAW: pong");
+      }
+      return;
+    }
 
     let msg: any;
     try {

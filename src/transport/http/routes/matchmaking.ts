@@ -10,6 +10,7 @@ export const matchmakingRouter = Router();
 // Estado em memória
 // ---------------------------------------------------------------------------
 interface TicketRecord {
+  ticketId: string;
   accountId: string;
   bucketId: string;
   region: string;
@@ -21,7 +22,10 @@ const TICKETS = new Map<string, TicketRecord>();
 const SESSIONS = new Map<string, Record<string, any>>();
 
 // liga accountId -> último ticket/playlist, para o WS recuperar contexto
-const LAST_CONTEXT = new Map<string, { playlist: string; region: string }>();
+const LAST_CONTEXT = new Map<
+  string,
+  { ticketId: string; playlist: string; region: string }
+>();
 
 
 // ---------------------------------------------------------------------------
@@ -92,6 +96,9 @@ const normalizePlaylist = (p?: string): string => {
     playlist_defaultsolo: "Playlist_DefaultSolo",
     playlist_defaultduo: "Playlist_DefaultDuo",
     playlist_defaultsquad: "Playlist_DefaultSquad",
+    "2": "Playlist_DefaultSolo",
+    "10": "Playlist_DefaultDuo",
+    "9": "Playlist_DefaultSquad",
   };
   return map[p] ?? p;
 };
@@ -116,7 +123,16 @@ export const consumePendingTicket = (
     }
   }
 
-  if (selectedId) TICKETS.delete(selectedId);
+  if (selectedId && selectedTicket) {
+    TICKETS.delete(selectedId);
+    LAST_CONTEXT.set(selectedTicket.accountId, {
+      ticketId: selectedTicket.ticketId,
+      playlist: selectedTicket.playlist,
+      region: selectedTicket.region,
+    });
+  } else if (accountId) {
+    LAST_CONTEXT.delete(accountId);
+  }
   return selectedTicket;
 };
 
@@ -125,9 +141,9 @@ export const consumePendingTicket = (
 // ---------------------------------------------------------------------------
 export const registerTicket = (
   ticketId: string,
-  ticket: TicketRecord
+  ticket: Omit<TicketRecord, "ticketId">
 ): void => {
-  TICKETS.set(ticketId, ticket);
+  TICKETS.set(ticketId, { ...ticket, ticketId });
 };
 
 export const registerSession = (session: Record<string, any>): void => {
@@ -158,7 +174,8 @@ matchmakingRouter.get(
 
     const parts = bucketId.split(":");
     const region = parts[2] || "NAE";
-    const playlist = parts[3] || "playlist_defaultsolo";
+    const bucketPlaylist = parts[3] || "playlist_defaultsolo";
+    const playlist = normalizePlaylist(bucketPlaylist);
 
     const ticketId = uuid().replace(/-/g, "");
     registerTicket(ticketId, {
@@ -168,7 +185,7 @@ matchmakingRouter.get(
       playlist,
       createdAt: Date.now(),
     });
-    LAST_CONTEXT.set(accountId, { playlist, region });
+    LAST_CONTEXT.set(accountId, { ticketId, playlist, region });
 
     // serviceUrl SEM caminho — o cliente monta o path sozinho
     const serviceUrl = `ws://${env.publicHost}:${env.publicPort}`;
@@ -176,7 +193,7 @@ matchmakingRouter.get(
     const payloadObj = {
       bucketId,
       region,
-      playlist,
+      playlist: bucketPlaylist,
       accountId,
       ticketId,
       expiresAt: new Date(Date.now() + 3600_000).toISOString(),
