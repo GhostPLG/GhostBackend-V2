@@ -35,6 +35,7 @@ export const mcpRouter = Router();
 const profiles = new ProfileRepository();
 const logProfileQuery = createConsecutiveLogFilter();
 const logProfileQueryTiming = createConsecutiveLogFilter();
+const logQuestReward = createConsecutiveLogFilter();
 
 const bannerTemplateId = (type: string, value: string): string => {
   const prefix = `${type}:`;
@@ -775,7 +776,31 @@ mcpRouter.post(
             28004
           );
         }
+        const battleStarReward = result.lootItems.find(
+          (item) =>
+            typeof item.itemType === "string" &&
+            item.itemType.toLowerCase() ===
+              "accountresource:athenaseasonalbp"
+        );
+        const getBattleStarBalance = (target: Profile): number | "missing" =>
+          Object.values(target.items).find(
+            (item) =>
+              item.templateId.toLowerCase() ===
+              "accountresource:athenaseasonalbp"
+          )?.quantity ?? "missing";
+        const logClaimOutcome = (status: string): void => {
+          const message =
+            `[quest] reward ${status} | account=${req.account!.accountId}` +
+            ` | tier=${profile.stats.attributes.book_level}` +
+            ` | level=${profile.stats.attributes.level}->${result.changedProfile.stats.attributes.level}` +
+            ` | xp=${profile.stats.attributes.xp}->${result.changedProfile.stats.attributes.xp}` +
+            ` | stars=${battleStarReward?.quantity ?? 0}` +
+            ` | balance=${getBattleStarBalance(currencyProfile)}->${getBattleStarBalance(result.changedCurrencyProfile)}` +
+            ` | profile=${currencyProfile.profileId}`;
+          logQuestReward(message, message);
+        };
         if (result.profileChanges.length === 0) {
+          logClaimOutcome("already claimed");
           return res.json({
             ...deltaUpdate(profile, profile.rvn, []),
             notifications: [
@@ -830,17 +855,7 @@ mcpRouter.post(
           continue;
         }
 
-        const battleStarReward = result.lootItems.find(
-          (item) =>
-            typeof item.itemType === "string" &&
-            item.itemType.toLowerCase() ===
-              "accountresource:athenaseasonalbp"
-        );
-        if (battleStarReward) {
-          console.log(
-            `[quest] Battle Stars granted | account=${req.account!.accountId} | profile=${savedCurrencyProfile.profileId} | amount=${battleStarReward.quantity}`
-          );
-        }
+        logClaimOutcome("persisted");
 
         const response = {
           ...deltaUpdate(saved, profile.rvn, result.profileChanges),
