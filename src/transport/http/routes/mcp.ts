@@ -37,6 +37,7 @@ const profiles = new ProfileRepository();
 const logProfileQuery = createConsecutiveLogFilter();
 const logProfileQueryTiming = createConsecutiveLogFilter();
 const logQuestReward = createConsecutiveLogFilter();
+const logBattlePassReconcile = createConsecutiveLogFilter();
 
 const bannerTemplateId = (type: string, value: string): string => {
   const prefix = `${type}:`;
@@ -389,6 +390,31 @@ mcpRouter.post(
           updatedCurrencyProfile,
           getBattlePassRewardTable(ctx.adapter.season),
           ctx.adapter.season
+        );
+        const rewardItemChanges = [
+          ...rewardResult.athenaChanges,
+          ...rewardResult.commonCoreChanges,
+        ].filter(
+          (change) =>
+            change.changeType === "itemAdded" ||
+            change.changeType === "itemQuantityChanged"
+        ).length;
+        const claimedTiers = Array.isArray(
+          updatedProfile.stats.attributes.battle_pass_rewards_granted
+        )
+          ? updatedProfile.stats.attributes.battle_pass_rewards_granted.length
+          : 0;
+        const reconcileMessage =
+          `[battlepass] tier reconciliation | account=${req.account!.accountId}` +
+          ` | tier=${updatedProfile.stats.attributes.book_level}` +
+          ` | purchased=${updatedProfile.stats.attributes.book_purchased === true}` +
+          ` | itemChanges=${rewardItemChanges}` +
+          ` | athenaChanges=${rewardResult.athenaChanges.length}` +
+          ` | profile0Changes=${rewardResult.commonCoreChanges.length}` +
+          ` | claimedEntries=${claimedTiers}`;
+        logBattlePassReconcile(
+          `${req.account!.accountId}:${updatedProfile.stats.attributes.book_level}:${rewardItemChanges}:${claimedTiers}`,
+          reconcileMessage
         );
         if (rewardResult.commonCoreChanges.length > 0) {
           bumpRevision(updatedCurrencyProfile);
@@ -873,6 +899,14 @@ mcpRouter.post(
           )?.quantity ?? "missing";
         const getBattlePassProgress = (target: Profile): string =>
           `${target.stats.attributes.book_level ?? 1}/${target.stats.attributes.book_xp ?? 0}`;
+        const rewardItemChanges = [
+          ...result.profileChanges,
+          ...result.currencyProfileChanges,
+        ].filter(
+          (change) =>
+            change.changeType === "itemAdded" ||
+            change.changeType === "itemQuantityChanged"
+        ).length;
         const logClaimOutcome = (status: string): void => {
           const message =
             `[quest] reward ${status} | account=${req.account!.accountId}` +
@@ -881,6 +915,7 @@ mcpRouter.post(
             ` | xp=${profile.stats.attributes.xp}->${result.changedProfile.stats.attributes.xp}` +
             ` | stars=${result.battleStarsAwarded}` +
             ` | pass=${getBattlePassProgress(profile)}->${getBattlePassProgress(result.changedProfile)}` +
+            ` | tierItemChanges=${rewardItemChanges}` +
             ` | balance=${getBattleStarBalance(currencyProfile)}->${getBattleStarBalance(result.changedCurrencyProfile)}` +
             " | profile=athena | legacyProfile=profile0";
           logQuestReward(message, message);

@@ -1504,6 +1504,7 @@ export const claimDailyQuestReward = (
     const updatedCurrencyProfile = structuredClone(currencyProfile);
     const profileChanges: ProfileChange[] = [];
     const currencyProfileChanges: ProfileChange[] = [];
+    const lootItems: Array<Record<string, unknown>> = [];
     const legacyBattleStars = takeLegacyBattleStars(
       updatedCurrencyProfile,
       currencyProfileChanges
@@ -1515,8 +1516,19 @@ export const claimDailyQuestReward = (
         table,
         legacyBattleStars
       );
+      const tierRewards = reconcileBattlePassRewards(
+        updated,
+        updatedCurrencyProfile,
+        table,
+        season
+      );
+      profileChanges.push(...tierRewards.athenaChanges);
+      currencyProfileChanges.push(...tierRewards.commonCoreChanges);
+      lootItems.push(...tierRewards.lootResult);
       bumpRevision(updated);
-      bumpRevision(updatedCurrencyProfile);
+      if (currencyProfileChanges.length > 0) {
+        bumpRevision(updatedCurrencyProfile);
+      }
     }
     return {
       ok: true,
@@ -1525,7 +1537,7 @@ export const claimDailyQuestReward = (
       changedCurrencyProfile: updatedCurrencyProfile,
       currencyProfileChanges,
       questTemplateId: quest.templateId,
-      lootItems: [],
+      lootItems,
       battleStarsAwarded: legacyBattleStars,
     };
   }
@@ -1604,6 +1616,15 @@ export const claimDailyQuestReward = (
     table,
     battleStarsAwarded
   );
+  const tierRewards = reconcileBattlePassRewards(
+    updated,
+    updatedCurrencyProfile,
+    table,
+    season
+  );
+  profileChanges.push(...tierRewards.athenaChanges);
+  currencyProfileChanges.push(...tierRewards.commonCoreChanges);
+  lootItems.push(...tierRewards.lootResult);
 
   const stateChangedAt = new Date().toISOString();
   updatedQuest.attributes.quest_state = "Claimed";
