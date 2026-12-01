@@ -16,8 +16,10 @@ import { cloudstorageRouter } from "../transport/http/routes/cloudstorage";
 import { gameServerRouter } from "../transport/http/routes/gameServer";
 import { PROFILE_IDS } from "../infrastructure/catalog/fortnite-6.31";
 import { profileLoader } from "../infrastructure/catalog/ProfileLoader";
+import { createConsecutiveLogFilter } from "../infrastructure/logging/consecutiveLogFilter";
 
 const app = express();
+const logRequest = createConsecutiveLogFilter();
 
 // Limiter mais restritivo para endpoints críticos
 const oauthLimiter = rateLimit({
@@ -36,7 +38,8 @@ const oauthLimiter = rateLimit({
 });
 
 app.use((req, _res, next) => {
-  console.log(`[req] ${req.method} ${req.originalUrl}`);
+  const key = `${req.method} ${req.path}`;
+  logRequest(key, `[req] ${req.method} ${req.originalUrl}`);
   next();
 });
 

@@ -3,12 +3,14 @@ import jwt from "jsonwebtoken";
 import { env } from "../../../bootstrap/env";
 import { UserRepository } from "../../../infrastructure/persistence/UserRepository";
 import { epicError } from "./error";
+import { createConsecutiveLogFilter } from "../../../infrastructure/logging/consecutiveLogFilter";
 
 export interface AuthenticatedRequest extends Request {
   account?: { accountId: string; displayName: string };
 }
 
 const users = new UserRepository();
+const logAuthSuccess = createConsecutiveLogFilter();
 
 /** Aceita "bearer eg1~xxx", "Bearer eg1~xxx", "bearer xxx" — case-insensitive */
 const extractToken = (header?: string): string | null => {
@@ -49,7 +51,11 @@ export const requireAuth = async (
     // válido — o destino é definido pela rota, não pelo token.
     if (payload.sub === "client") {
       req.account = { accountId: "client", displayName: "client" };
-      console.log(`[auth] OK (client_credentials) | ${req.method} ${req.originalUrl}`);
+      const key = `${req.method} ${req.path} client`;
+      logAuthSuccess(
+        key,
+        `[auth] OK (client_credentials) | ${req.method} ${req.originalUrl}`
+      );
       next();
       return;
     }
@@ -68,7 +74,11 @@ export const requireAuth = async (
     }
 
     req.account = { accountId: user.accountId, displayName: user.displayName };
-    console.log(`[auth] OK | ${req.method} ${req.originalUrl} | acc=${user.accountId}`);
+    const key = `${req.method} ${req.path} ${user.accountId}`;
+    logAuthSuccess(
+      key,
+      `[auth] OK | ${req.method} ${req.originalUrl} | acc=${user.accountId}`
+    );
     next();
   } catch (e) {
     console.log(

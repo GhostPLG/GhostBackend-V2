@@ -11,6 +11,7 @@ import { profileNotFound } from "../middleware/errors";
 import { Profile, bumpRevision } from "../../../domain/profile/Profile";
 import {
   equipBattleRoyaleCustomization,
+  claimDailyQuestReward,
   ensureDailyQuests,
   markItemsSeen,
   purchaseCatalogOffer,
@@ -24,9 +25,12 @@ import { findCatalogOffer } from "../../../infrastructure/catalog/ItemShop";
 import { getBattlePassRewardTable } from "../../../infrastructure/catalog/BattlePassRewards";
 import { epicError } from "../middleware/error";
 import { resolveAdapter } from "../../../domain/build/adapter";
+import { createConsecutiveLogFilter } from "../../../infrastructure/logging/consecutiveLogFilter";
 
 export const mcpRouter = Router();
 const profiles = new ProfileRepository();
+const logProfileQuery = createConsecutiveLogFilter();
+const logProfileQueryTiming = createConsecutiveLogFilter();
 
 const bannerTemplateId = (type: string, value: string): string => {
   const prefix = `${type}:`;
@@ -245,12 +249,10 @@ mcpRouter.post(
   requireAuth,
   async (req: AuthenticatedRequest, res, next: NextFunction) => {
     try {
-      console.log(
-        "[mcp] QueryProfile path=", req.params.accountId,
-        "token=", req.account!.accountId,
-        "profileId=", req.query.profileId,
-        "rvn=", req.query.rvn,
-        "ua=", req.get("user-agent")
+      const profileQueryKey = `${req.params.accountId}:${req.query.profileId ?? ""}`;
+      logProfileQuery(
+        profileQueryKey,
+        `[mcp] QueryProfile path=${req.params.accountId} | token=${req.account!.accountId} | profileId=${req.query.profileId ?? ""} | rvn=${req.query.rvn ?? ""} | ua=${req.get("user-agent") ?? ""}`
       );
       const t0 = performance.now();
       const ctx = await resolveProfile(req, res);
@@ -315,7 +317,8 @@ mcpRouter.post(
 
       res.json(fullProfileUpdate(profile));
 
-      console.log(
+      logProfileQueryTiming(
+        profileQueryKey,
         `[query] load=${(t1 - t0).toFixed(1)}ms | itens=${Object.keys(profile.items).length}`
       );
     } catch (error) {
@@ -618,6 +621,114 @@ mcpRouter.post(
     return res.json(
       deltaUpdate(saved, ctx.profile.rvn, result.profileChanges)
     );
+  }
+);
+
+mcpRouter.post(
+  "/fortnite/api/game/v2/profile/:accountId/client/ClaimQuestReward",
+  requireAuth,
+  async (req: AuthenticatedRequest, res, next: NextFunction) => {
+    try {
+      const ctx = await resolveProfile(req, res);
+      if (!ctx) return;
+      if (
+        ctx.profileId !== "athena" ||
+        !ctx.adapter.supportsDailyQuests
+      ) {
+        return epicError(
+          res,
+          410,
+          "errors.com.epicgames.modules.gamesubcatalog.purchase_not_allowed",
+          "Daily quest rewards are disabled for this build.",
+          28004
+        );
+      }
+
+      const questIdOrTemplateId =
+        typeof req.body?.questId === "string"
+          ? req.body.questId
+          : req.body?.questTemplateId;
+      if (typeof questIdOrTemplateId !== "string") {
+        return epicError(
+          res,
+          400,
+          "errors.com.epicgames.fortnite.invalid_request",
+          "A valid daily quest ID is required.",
+          16027
+        );
+      }
+
+      const rewardTable = getBattlePassRewardTable(ctx.adapter.season);
+      let profile = ctx.profile;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (attempt > 0) {
+          profile = await profiles.load(req.params.accountId, "athena");
+        }
+
+        const result = claimDailyQuestReward(
+          profile,
+          questIdOrTemplateId,
+          rewardTable
+        );
+        if (!result.ok) {
+          if (result.reason === "reward_unavailable") {
+            throw new Error(
+              `Daily quest reward is not configured for ${questIdOrTemplateId}`
+            );
+          }
+          return epicError(
+            res,
+            result.reason === "quest_not_found" ? 404 : 403,
+            "errors.com.epicgames.modules.gamesubcatalog.purchase_not_allowed",
+            result.reason === "quest_not_found"
+              ? "The daily quest could not be found."
+              : "The daily quest is not complete.",
+            28004
+          );
+        }
+        if (result.profileChanges.length === 0) {
+          return res.json({
+            ...deltaUpdate(profile, profile.rvn, []),
+            notifications: [
+              {
+                type: "questClaim",
+                primary: true,
+                questId: result.questTemplateId,
+                lootResult: { items: [] },
+              },
+            ],
+          });
+        }
+
+        const saved = await profiles.saveIfRevision(
+          result.changedProfile,
+          profile.rvn
+        );
+        if (!saved) continue;
+
+        return res.json({
+          ...deltaUpdate(saved, profile.rvn, result.profileChanges),
+          notifications: [
+            {
+              type: "questClaim",
+              primary: true,
+              questId: result.questTemplateId,
+              lootResult: { items: result.lootItems },
+            },
+          ],
+        });
+      }
+
+      return epicError(
+        res,
+        409,
+        "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+        "The athena profile changed. Retry claiming the daily quest reward.",
+        12813
+      );
+    } catch (error) {
+      return next(error);
+    }
   }
 );
 

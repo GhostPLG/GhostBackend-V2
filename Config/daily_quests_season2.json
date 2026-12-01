@@ -1,42 +1,92 @@
 [
   {
     "templateId": "Quest:AthenaDaily_Outlive",
-    "objectives": ["daily_athena_outlive_players_v3"]
+    "objectives": ["daily_athena_outlive_players_v3"],
+    "targets": { "daily_athena_outlive_players_v3": 300 },
+    "rewards": {
+      "AccountResource:athenaseasonalxp": 500,
+      "AccountResource:athenaseasonalbp": 5
+    }
   },
   {
     "templateId": "Quest:AthenaDaily_PlayMatches",
-    "objectives": ["daily_athena_play_matches_v3"]
+    "objectives": ["daily_athena_play_matches_v3"],
+    "targets": { "daily_athena_play_matches_v3": 7 },
+    "rewards": {
+      "AccountResource:athenaseasonalxp": 500,
+      "AccountResource:athenaseasonalbp": 5
+    }
   },
   {
     "templateId": "Quest:AthenaDaily_Solo_Top50",
-    "objectives": ["daily_athena_solo_top50"]
+    "objectives": ["daily_athena_solo_top50"],
+    "targets": { "daily_athena_solo_top50": 5 },
+    "rewards": {
+      "AccountResource:athenaseasonalxp": 500,
+      "AccountResource:athenaseasonalbp": 5
+    }
   },
   {
     "templateId": "Quest:AthenaDaily_Squad_Top12",
-    "objectives": ["daily_athena_squad_top12"]
+    "objectives": ["daily_athena_squad_top12"],
+    "targets": { "daily_athena_squad_top12": 5 },
+    "rewards": {
+      "AccountResource:athenaseasonalxp": 500,
+      "AccountResource:athenaseasonalbp": 5
+    }
   },
   {
     "templateId": "Quest:AthenaDailyQuest_InteractAmmoCrate",
-    "objectives": ["athena_daily_loot_ammobox_v2"]
+    "objectives": ["athena_daily_loot_ammobox_v2"],
+    "targets": { "athena_daily_loot_ammobox_v2": 7 },
+    "rewards": {
+      "AccountResource:athenaseasonalxp": 500,
+      "AccountResource:athenaseasonalbp": 5
+    }
   },
   {
     "templateId": "Quest:AthenaDailyQuest_InteractTreasureChest",
-    "objectives": ["daily_athena_loot_chest_v2"]
+    "objectives": ["daily_athena_loot_chest_v2"],
+    "targets": { "daily_athena_loot_chest_v2": 7 },
+    "rewards": {
+      "AccountResource:athenaseasonalxp": 500,
+      "AccountResource:athenaseasonalbp": 5
+    }
   },
   {
     "templateId": "Quest:AthenaDailyQuest_PlayerEliminationPistols",
-    "objectives": ["athena_daily_kill_players_pistol_v3"]
+    "objectives": ["athena_daily_kill_players_pistol_v3"],
+    "targets": { "athena_daily_kill_players_pistol_v3": 2 },
+    "rewards": {
+      "AccountResource:athenaseasonalxp": 500,
+      "AccountResource:athenaseasonalbp": 5
+    }
   },
   {
     "templateId": "Quest:AthenaDailyQuest_PlayerEliminationShotguns",
-    "objectives": ["athena_daily_kill_players_shotgun_v2"]
+    "objectives": ["athena_daily_kill_players_shotgun_v2"],
+    "targets": { "athena_daily_kill_players_shotgun_v2": 4 },
+    "rewards": {
+      "AccountResource:athenaseasonalxp": 500,
+      "AccountResource:athenaseasonalbp": 5
+    }
   },
   {
     "templateId": "Quest:AthenaDailyQuest_PlayerEliminationSMGs",
-    "objectives": ["athena_daily_kill_players_smg_v2"]
+    "objectives": ["athena_daily_kill_players_smg_v2"],
+    "targets": { "athena_daily_kill_players_smg_v2": 2 },
+    "rewards": {
+      "AccountResource:athenaseasonalxp": 500,
+      "AccountResource:athenaseasonalbp": 5
+    }
   },
   {
     "templateId": "Quest:AthenaDailyQuest_PlayerEliminationSniperRifles",
-    "objectives": ["athena_daily_kill_players_sniper_v2"]
+    "objectives": ["athena_daily_kill_players_sniper_v2"],
+    "targets": { "athena_daily_kill_players_sniper_v2": 1 },
+    "rewards": {
+      "AccountResource:athenaseasonalxp": 500,
+      "AccountResource:athenaseasonalbp": 5
+    }
   }
 ]

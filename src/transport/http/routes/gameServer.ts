@@ -107,13 +107,14 @@ const encodeProfileSnapshot = (profile: Profile): string => {
     const objectiveProgress = definition.objectives
       .map((objective) => {
         const progress = item.attributes[`completion_${objective}`];
+        const target = definition.targets?.[objective] ?? 0;
         return `${objective}:${
           typeof progress === "number" &&
           Number.isSafeInteger(progress) &&
           progress >= 0
             ? progress
             : 0
-        }`;
+        }:${target}`;
       })
       .join(",");
     lines.push(`quest=${itemId}|${item.templateId}|${objectiveProgress}`);

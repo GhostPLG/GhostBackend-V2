@@ -4,12 +4,17 @@ import path from "path";
 export interface DailyQuestDefinition {
   templateId: string;
   objectives: string[];
+  targets?: Record<string, number>;
+  rewards?: Record<string, number>;
 }
 
 const configFiles = new Map<number, string>([
   [2, "daily_quests_season2.json"],
   [6, "daily_quests_season6.json"],
 ]);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 export const getDailyQuests = (season: number): DailyQuestDefinition[] => {
   const configFile = configFiles.get(season);
@@ -53,6 +58,50 @@ export const getDailyQuests = (season: number): DailyQuestDefinition[] => {
       );
     }
 
+    const targets: Record<string, number> = {};
+    if (entry.targets !== undefined) {
+      if (!isRecord(entry.targets)) {
+        throw new Error(
+          `Invalid Season ${season} daily quest targets at index ${index}`
+        );
+      }
+      for (const [objective, target] of Object.entries(entry.targets)) {
+        if (
+          !entry.objectives.includes(objective) ||
+          typeof target !== "number" ||
+          !Number.isSafeInteger(target) ||
+          target < 1
+        ) {
+          throw new Error(
+            `Invalid Season ${season} daily quest target at index ${index}`
+          );
+        }
+        targets[objective] = target;
+      }
+    }
+
+    const rewards: Record<string, number> = {};
+    if (entry.rewards !== undefined) {
+      if (!isRecord(entry.rewards)) {
+        throw new Error(
+          `Invalid Season ${season} daily quest rewards at index ${index}`
+        );
+      }
+      for (const [templateId, quantity] of Object.entries(entry.rewards)) {
+        if (
+          !/^[a-z0-9_:]+$/i.test(templateId) ||
+          typeof quantity !== "number" ||
+          !Number.isSafeInteger(quantity) ||
+          quantity < 1
+        ) {
+          throw new Error(
+            `Invalid Season ${season} daily quest reward at index ${index}`
+          );
+        }
+        rewards[templateId] = quantity;
+      }
+    }
+
     const templateKey = entry.templateId.toLowerCase();
     if (seen.has(templateKey)) {
       throw new Error(
@@ -63,6 +112,8 @@ export const getDailyQuests = (season: number): DailyQuestDefinition[] => {
     return {
       templateId: entry.templateId,
       objectives: [...entry.objectives],
+      ...(Object.keys(targets).length > 0 ? { targets } : {}),
+      ...(Object.keys(rewards).length > 0 ? { rewards } : {}),
     };
   });
 };
