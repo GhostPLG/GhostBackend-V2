@@ -803,6 +803,20 @@ mcpRouter.post(
           logClaimOutcome("already claimed");
           return res.json({
             ...deltaUpdate(profile, profile.rvn, []),
+            multiUpdate: [
+              {
+                profileRevision: currencyProfile.rvn,
+                profileId: currencyProfile.profileId,
+                profileChangesBaseRevision: currencyProfile.rvn,
+                profileChanges: [
+                  {
+                    changeType: "fullProfileUpdate",
+                    profile: currencyProfile,
+                  },
+                ],
+                profileCommandRevision: currencyProfile.commandRevision,
+              },
+            ],
             notifications: [
               {
                 type: "questClaim",
@@ -865,30 +879,24 @@ mcpRouter.post(
             lootResult: { items: result.lootItems },
           },
         ];
-        const response =
-          result.currencyProfileChanges.length > 0
-            ? {
-                ...deltaUpdate(
-                  savedCurrencyProfile,
-                  currencyProfile.rvn,
-                  result.currencyProfileChanges
-                ),
-                notifications,
-                multiUpdate: [
-                  {
-                    profileRevision: saved.rvn,
-                    profileId: saved.profileId,
-                    profileChangesBaseRevision: profile.rvn,
-                    profileChanges: result.profileChanges,
-                    profileCommandRevision: saved.commandRevision,
-                  },
-                ],
-              }
-            : {
-                ...deltaUpdate(saved, profile.rvn, result.profileChanges),
-                notifications,
-              };
-        return res.json(response);
+        return res.json({
+          ...deltaUpdate(saved, profile.rvn, result.profileChanges),
+          notifications,
+          multiUpdate: [
+            {
+              profileRevision: savedCurrencyProfile.rvn,
+              profileId: savedCurrencyProfile.profileId,
+              profileChangesBaseRevision: currencyProfile.rvn,
+              profileChanges: [
+                {
+                  changeType: "fullProfileUpdate",
+                  profile: savedCurrencyProfile,
+                },
+              ],
+              profileCommandRevision: savedCurrencyProfile.commandRevision,
+            },
+          ],
+        });
       }
 
       return epicError(
