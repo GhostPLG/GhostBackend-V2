@@ -622,22 +622,50 @@ export const reconcileBattlePassRewards = (
   table: BattlePassRewardTable,
   season: number
 ): BattlePassGrantResult => {
-  const bookLevel = athena.stats.attributes.book_level ?? 1;
+  const initialLevel = athena.stats.attributes.book_level ?? 1;
   if (
-    typeof bookLevel !== "number" ||
-    !Number.isSafeInteger(bookLevel) ||
-    bookLevel < 1 ||
-    bookLevel > table.paidRewards.length
+    typeof initialLevel !== "number" ||
+    !Number.isSafeInteger(initialLevel) ||
+    initialLevel < 1 ||
+    initialLevel > table.paidRewards.length
   ) {
     throw new Error("Invalid Battle Pass level while reconciling rewards");
   }
-  return grantBattlePassRewards(
-    athena,
-    currencyProfile,
-    table,
-    season,
-    bookLevel
-  );
+  let throughLevel = initialLevel;
+
+  const result: BattlePassGrantResult = {
+    athenaChanges: [],
+    commonCoreChanges: [],
+    paidLoot: [],
+    lootResult: [],
+  };
+  for (let pass = 0; pass < table.paidRewards.length; pass += 1) {
+    const rewards = grantBattlePassRewards(
+      athena,
+      currencyProfile,
+      table,
+      season,
+      throughLevel
+    );
+    result.athenaChanges.push(...rewards.athenaChanges);
+    result.commonCoreChanges.push(...rewards.commonCoreChanges);
+    result.paidLoot.push(...rewards.paidLoot);
+    result.lootResult.push(...rewards.lootResult);
+
+    const unlockedLevel = athena.stats.attributes.book_level;
+    if (
+      typeof unlockedLevel !== "number" ||
+      !Number.isSafeInteger(unlockedLevel) ||
+      unlockedLevel < throughLevel ||
+      unlockedLevel > table.paidRewards.length
+    ) {
+      throw new Error("Invalid Battle Pass level after granting tier XP");
+    }
+    if (unlockedLevel === throughLevel) return result;
+    throughLevel = unlockedLevel;
+  }
+
+  throw new Error("Battle Pass tier rewards did not stabilize");
 };
 
 /** Nome do slot que o cliente envia → chave real em locker_slots_data.slots */
@@ -1927,12 +1955,11 @@ export const purchaseCatalogOffer = (
       });
     }
 
-    const rewardResult = grantBattlePassRewards(
+    const rewardResult = reconcileBattlePassRewards(
       updatedAthena,
       updatedCurrencyProfile,
       rewardTable!,
-      offer.season,
-      Number(attributes.book_level) || 1
+      offer.season
     );
     athenaChanges.push(...rewardResult.athenaChanges);
     currencyProfileChanges.push(...rewardResult.commonCoreChanges);
@@ -2020,12 +2047,11 @@ export const purchaseCatalogOffer = (
       }
     );
 
-    const rewardResult = grantBattlePassRewards(
+    const rewardResult = reconcileBattlePassRewards(
       updatedAthena,
       updatedCurrencyProfile,
       rewardTable!,
-      offer.season,
-      Number(attributes.book_level)
+      offer.season
     );
     athenaChanges.push(...rewardResult.athenaChanges);
     currencyProfileChanges.push(...rewardResult.commonCoreChanges);
