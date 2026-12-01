@@ -746,27 +746,25 @@ mcpRouter.post(
         return res.json(deltaUpdate(ctx.profile, ctx.profile.rvn, []));
       }
 
-      const result = ensureDailyQuests(ctx.profile);
-      if (result.profileChanges.length === 0) {
-        return res.json(deltaUpdate(ctx.profile, ctx.profile.rvn, []));
-      }
-
-      const saved = await profiles.saveIfRevision(
-        result.changedProfile,
-        ctx.profile.rvn
-      );
-      if (!saved) {
-        return epicError(
-          res,
-          409,
-          "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
-          "The athena profile changed. Retry loading daily challenges.",
-          12813
+      let profile = ctx.profile;
+      const result = ensureDailyQuests(profile);
+      if (result.profileChanges.length > 0) {
+        const saved = await profiles.saveIfRevision(
+          result.changedProfile,
+          profile.rvn
         );
+        if (!saved) {
+          return epicError(
+            res,
+            409,
+            "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+            "The athena profile changed. Retry loading daily challenges.",
+            12813
+          );
+        }
+        profile = saved;
       }
-      return res.json(
-        deltaUpdate(saved, ctx.profile.rvn, result.profileChanges)
-      );
+      return res.json(fullProfileUpdate(profile));
     } catch (error) {
       return next(error);
     }
