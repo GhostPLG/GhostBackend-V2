@@ -22,7 +22,8 @@ const modeMessage = (subtitle: string, description: string) => ({
 
 const sendContentPages = (req: Request, res: Response): void => {
   const now = new Date().toISOString();
-  const backgroundStage = "fortnitemares";
+  const adapter = resolveAdapter(req.get("user-agent"));
+  const backgroundStage = adapter.backgroundStage;
   const requestedLocale =
     (typeof req.query.lang === "string" ? req.query.lang : undefined) ??
     req.get("accept-language")?.split(",")[0].trim() ??
@@ -131,7 +132,7 @@ contentRouter.get("/lightswitch/api/service/Fortnite/status", (_req, res) => {
   });
 });
 
-// Version check — 6.31 espera "NO_UPDATE" para não tentar atualizar.
+// Builds locais esperam "NO_UPDATE" para não tentar atualizar.
 contentRouter.get("/fortnite/api/version", (req, res) => {
   resolveAdapter(req.headers["user-agent"]);
   res.json({ app: "fortnite", serverDate: new Date().toISOString(), buildUniqueId: "0" });
@@ -166,21 +167,34 @@ contentRouter.post("/fortnite/api/game/v2/creative/discovery/surface/*", (_req, 
 });
 
 // Timeline — o lobby consulta para montar o calendário de eventos.
-contentRouter.get("/fortnite/api/calendar/v1/timeline", (_req, res) => {
+contentRouter.get("/fortnite/api/calendar/v1/timeline", (req, res) => {
+  const adapter = resolveAdapter(req.get("user-agent"));
   const now = new Date();
   const { start, end } = getStorefrontTimeWindow(now);
   const activeUntil = "9999-01-01T00:00:00.000Z";
-  const activeSince = "2020-01-01T00:00:00.000Z";
-  const activeEvents = [
-    "EventFlag.Season6",
-    "EventFlag.LobbySeason6",
-    "EventFlag.LTM_Fortnitemares",
-    "EventFlag.LTM_LilKevin",
-    "EventFlag.Fortnitemares",
-    "EventFlag.FortnitemaresPhase1",
-    "POI0",
-    "EventFlag.FortnitemaresPhase2",
-  ].map((eventType) => ({ eventType, activeUntil, activeSince }));
+  const activeSince =
+    adapter.season === 6
+      ? "2020-01-01T00:00:00.000Z"
+      : adapter.seasonBegin;
+  const eventTypes = [
+    `EventFlag.Season${adapter.season}`,
+    adapter.lobbyEvent,
+  ];
+  if (adapter.season === 6) {
+    eventTypes.push(
+      "EventFlag.LTM_Fortnitemares",
+      "EventFlag.LTM_LilKevin",
+      "EventFlag.Fortnitemares",
+      "EventFlag.FortnitemaresPhase1",
+      "POI0",
+      "EventFlag.FortnitemaresPhase2"
+    );
+  }
+  const activeEvents = eventTypes.map((eventType) => ({
+    eventType,
+    activeUntil,
+    activeSince,
+  }));
 
   res.json({
     channels: {
@@ -190,15 +204,17 @@ contentRouter.get("/fortnite/api/calendar/v1/timeline", (_req, res) => {
             validFrom: start.toISOString(),
             activeEvents,
             state: {
-              activeStorefronts: [
-                "BRDailyStorefront",
-                "BRWeeklyStorefront",
-                "BRSeasonStorefront",
-                "BRSeason6",
-              ],
+              activeStorefronts: adapter.supportsItemShop
+                ? [
+                    "BRDailyStorefront",
+                    "BRWeeklyStorefront",
+                    "BRSeasonStorefront",
+                    adapter.seasonStorefront,
+                  ]
+                : [],
               eventNamedWeights: {},
-              seasonNumber: 6,
-              seasonTemplateId: "AthenaSeason:athenaseason6",
+              seasonNumber: adapter.season,
+              seasonTemplateId: adapter.seasonTemplateId,
               matchXpBonusPoints: 0,
               seasonBegin: activeSince,
               seasonEnd: activeUntil,
@@ -228,8 +244,9 @@ contentRouter.get("/content/api/pages/*", (req, res) => {
   sendContentPages(req, res);
 });
 
-contentRouter.get("/fortnite/api/storefront/v2/catalog", (_req, res) => {
-  res.json(getItemShopCatalog());
+contentRouter.get("/fortnite/api/storefront/v2/catalog", (req, res) => {
+  const adapter = resolveAdapter(req.get("user-agent"));
+  res.json(getItemShopCatalog(adapter.season));
 });
 
 contentRouter.get("/fortnite/api/storefront/v2/keychain", (_req, res) => {

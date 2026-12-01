@@ -1,0 +1,330 @@
+{
+  "battlePassOfferId": "C3BA14F04F4D56FC1D490F8011B56553",
+  "tierOfferId": "F86AC2ED4B3EA4B2D65EF1B2629572A0",
+  "seasonXpToNextLevel": [
+    100, 200, 300, 400, 750, 850, 950, 1050, 1150, 1250,
+    1350, 1450, 1550, 1650, 1750, 1850, 1950, 2050, 2150, 2300,
+    2450, 2600, 2750, 2900, 3050, 3200, 3350, 3500, 3650, 3800,
+    3950, 4100, 4250, 4400, 4550, 4700, 4850, 5000, 5150, 5300,
+    5500, 5700, 5900, 6100, 6300, 6500, 6700, 6900, 7100, 7300,
+    7600, 7900, 8200, 8500, 8800, 9100, 9400, 9700, 10000, 10300,
+    10700, 11100, 11500, 11900, 12300, 12700, 13100, 13500, 13900, 14300,
+    14800, 15300, 15800, 16300, 16800, 17300, 17800, 18300, 18800, 19300,
+    20300, 21300, 22300, 23300, 24300, 25300, 26300, 27300, 28300, 30300,
+    32300, 34300, 36300, 38300, 40300, 42300, 45300, 48300, 52300
+  ],
+  "paidRewards": [
+    {
+      "Token:athenaseasonxpboost": 50,
+      "Token:athenaseasonfriendxpboost": 10,
+      "AthenaCharacter:cid_032_athena_commando_m_medieval": 1,
+      "AthenaBackpack:bid_001_bluesquire": 1
+    },
+    {
+      "Token:athenaseasonxpboost": 10,
+      "Token:athenanextseasontierboost": 5
+    },
+    {
+      "HomebaseBannerIcon:brseason02bush": 1
+    },
+    {
+      "Currency:mtxgiveaway": 100
+    },
+    {
+      "AthenaDance:emoji_clapping": 1
+    },
+    {
+      "AccountResource:athenaseasonalxp": 1000
+    },
+    {
+      "AthenaPickaxe:pickaxe_id_012_district": 1
+    },
+    {
+      "AccountResource:athenaseasonalxp": 1000
+    },
+    {
+      "Token:athenaseasonfriendxpboost": 5
+    },
+    {
+      "HomebaseBannerIcon:brseason02lionherald": 1
+    },
+    {
+      "Currency:mtxgiveaway": 100
+    },
+    {
+      "AthenaDance:emoji_rip": 1
+    },
+    {
+      "AccountResource:athenaseasonalxp": 1000
+    },
+    {
+      "AthenaGlider:glider_id_004_disco": 1
+    },
+    {
+      "HomebaseBannerIcon:brseason02catsoldier": 1
+    },
+    {
+      "Token:athenaseasonxpboost": 10
+    },
+    {
+      "HomebaseBannerIcon:brseason02dragon": 1
+    },
+    {
+      "Currency:mtxgiveaway": 100
+    },
+    {
+      "AthenaDance:emoji_rage": 1
+    },
+    {
+      "AccountResource:athenaseasonalxp": 1000
+    },
+    {
+      "AthenaCharacter:cid_033_athena_commando_f_medieval": 1,
+      "AthenaBackpack:bid_002_royaleknight": 1
+    },
+    {
+      "AthenaDance:emoji_peacesign": 1
+    },
+    {
+      "Token:athenaseasonfriendxpboost": 5
+    },
+    {
+      "HomebaseBannerIcon:brseason02planet": 1
+    },
+    {
+      "Currency:mtxgiveaway": 100
+    },
+    {
+      "AthenaDance:emoji_disco": 1
+    },
+    {
+      "AccountResource:athenaseasonalxp": 1000
+    },
+    {
+      "AthenaDance:eid_worm": 1
+    },
+    {
+      "HomebaseBannerIcon:brseason02bowling": 1
+    },
+    {
+      "Token:athenaseasonxpboost": 10
+    },
+    {
+      "HomebaseBannerIcon:brseason02monstertruck": 1
+    },
+    {
+      "Currency:mtxgiveaway": 100
+    },
+    {
+      "AthenaDance:emoji_exclamation": 1
+    },
+    {
+      "AccountResource:athenaseasonalxp": 1000
+    },
+    {
+      "AthenaPickaxe:pickaxe_id_011_medieval": 1
+    },
+    {
+      "AthenaDance:emoji_armflex": 1
+    },
+    {
+      "Token:athenaseasonfriendxpboost": 5
+    },
+    {
+      "HomebaseBannerIcon:brseason02icecream": 1
+    },
+    {
+      "Currency:mtxgiveaway": 100
+    },
+    {
+      "AthenaDance:emoji_mvp": 1
+    },
+    {
+      "AccountResource:athenaseasonalxp": 1000
+    },
+    {
+      "AthenaGlider:glider_id_003_district": 1
+    },
+    {
+      "AccountResource:athenaseasonalxp": 1000
+    },
+    {
+      "Token:athenaseasonxpboost": 10
+    },
+    {
+      "HomebaseBannerIcon:brseason02log": 1
+    },
+    {
+      "Currency:mtxgiveaway": 100
+    },
+    {
+      "AthenaDance:emoji_baited": 1
+    },
+    {
+      "AccountResource:athenaseasonalxp": 1000
+    },
+    {
+      "AthenaDance:eid_floss": 1
+    },
+    {
+      "HomebaseBannerIcon:brseason02cake": 1
+    },
+    {
+      "Token:athenaseasonfriendxpboost": 5
+    },
+    {
+      "HomebaseBannerIcon:brseason02tank": 1
+    },
+    {
+      "Currency:mtxgiveaway": 100
+    },
+    {
+      "AthenaDance:emoji_salty": 1
+    },
+    {
+      "AccountResource:athenaseasonalxp": 1000
+    },
+    {
+      "AthenaCharacter:cid_039_athena_commando_f_disco": 1
+    },
+    {
+      "AthenaDance:emoji_stealthy": 1
+    },
+    {
+      "Token:athenaseasonxpboost": 10
+    },
+    {
+      "HomebaseBannerIcon:brseason02gasmask": 1
+    },
+    {
+      "Currency:mtxgiveaway": 100
+    },
+    {
+      "AthenaDance:emoji_potatoaim": 1
+    },
+    {
+      "AccountResource:athenaseasonalxp": 1000
+    },
+    {
+      "AthenaPickaxe:pickaxe_id_013_teslacoil": 1
+    },
+    {
+      "AccountResource:athenaseasonalxp": 1000
+    },
+    {
+      "Token:athenaseasonxpboost": 10
+    },
+    {
+      "HomebaseBannerIcon:brseason02vulture": 1
+    },
+    {
+      "Currency:mtxgiveaway": 100
+    },
+    {
+      "AthenaDance:emoji_onfire": 1
+    },
+    {
+      "AccountResource:athenaseasonalxp": 1000
+    },
+    {
+      "AthenaCharacter:cid_035_athena_commando_m_medieval": 1,
+      "AthenaBackpack:bid_004_blackknight": 1
+    }
+  ],
+  "freeRewards": [
+    {},
+    {
+      "AthenaDance:emoji_lol": 1
+    },
+    {},
+    {},
+    {
+      "AthenaDance:eid_wave": 1
+    },
+    {},
+    {},
+    {
+      "HomebaseBannerIcon:brseason02salt": 1
+    },
+    {},
+    {},
+    {
+      "AthenaDance:emoji_hearthands": 1
+    },
+    {},
+    {},
+    {
+      "Currency:mtxgiveaway": 100
+    },
+    {},
+    {},
+    {
+      "AthenaDance:emoji_bullseye": 1
+    },
+    {},
+    {},
+    {
+      "AthenaDance:eid_ridethepony_athena": 1
+    },
+    {},
+    {},
+    {
+      "AccountResource:athenaseasonalxp": 1000
+    },
+    {},
+    {},
+    {
+      "HomebaseBannerIcon:brseason02crosshair": 1
+    },
+    {},
+    {},
+    {
+      "Currency:mtxgiveaway": 100
+    },
+    {},
+    {},
+    {
+      "HomebaseBannerIcon:brseason02shark": 1
+    },
+    {},
+    {},
+    {
+      "AthenaGlider:glider_id_002_medieval": 1
+    },
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {}
+  ]
+}

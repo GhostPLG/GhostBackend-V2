@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import fs from "fs";
 import path from "path";
+import { getBattlePassRewardTable } from "./BattlePassRewards";
 
 export interface CatalogItemGrant {
   templateId: string;
@@ -109,6 +110,43 @@ const battlePassOffers: BattlePassCatalogOffer[] = [
     displayAssetPath: "",
   },
 ];
+
+const getBattlePassOffers = (season: number): BattlePassCatalogOffer[] => {
+  if (season === 6) return battlePassOffers;
+  if (season !== 2) return [];
+
+  const rewards = getBattlePassRewardTable(season);
+  return [
+    {
+      type: "battle_pass",
+      offerId: rewards.battlePassOfferId,
+      devName: "BR.Season2.BattlePass.01",
+      title: "Battle Pass",
+      shortDescription: "Season 2",
+      description: "Unlock the Season 2 Battle Pass and earn rewards by playing.",
+      price: 950,
+      season,
+      grantLevels: 0,
+      regularPrice: 1800,
+      sortPriority: 1,
+      displayAssetPath:
+        "/Game/Catalog/DisplayAssets/DA_BR_Season2_BattlePass.DA_BR_Season2_BattlePass",
+    },
+    {
+      type: "battle_pass_tier",
+      offerId: rewards.tierOfferId,
+      devName: "BR.Season2.SingleTier.01",
+      title: "Battle Pass Level",
+      shortDescription: "Get great rewards now!",
+      description: "Get great rewards now!",
+      price: 150,
+      season,
+      regularPrice: 150,
+      sortPriority: 0,
+      displayAssetPath: "",
+    },
+  ];
+};
 const configurationPath = path.join(
   __dirname,
   "..",
@@ -192,10 +230,11 @@ export const findCatalogOffer = (
   offerId: string
 ): PurchasableCatalogOffer | undefined =>
   getCatalogOffers().find((offer) => offer.offerId === offerId) ??
-  battlePassOffers.find((offer) => offer.offerId === offerId);
+  battlePassOffers.find((offer) => offer.offerId === offerId) ??
+  getBattlePassOffers(2).find((offer) => offer.offerId === offerId);
 
-const getBattlePassCatalogEntries = () =>
-  battlePassOffers.map((offer) => ({
+const getBattlePassCatalogEntries = (offers: BattlePassCatalogOffer[]) =>
+  offers.map((offer) => ({
     offerId: offer.offerId,
     devName: offer.devName,
     offerType: "StaticPrice",
@@ -237,11 +276,12 @@ const getBattlePassCatalogEntries = () =>
     itemGrants: [],
   }));
 
-export const getItemShopCatalog = () => {
+export const getItemShopCatalog = (season = 6) => {
   const { end } = getStorefrontTimeWindow();
   const offers = getCatalogOffers();
   const dailyOffers = offers.filter((offer) => offer.section === "Daily");
   const featuredOffers = offers.filter((offer) => offer.section === "Featured");
+  const battlePassCatalogOffers = getBattlePassOffers(season);
   const toCatalogEntry = (offer: CatalogOffer) => {
     const tileSize = offer.section === "Featured" ? "Normal" : "Small";
 
@@ -266,7 +306,7 @@ export const getItemShopCatalog = () => {
         },
       ],
       meta: {
-        SectionId: "Featured",
+        SectionId: offer.section,
         TileSize: tileSize,
       },
       matchFilter: "",
@@ -281,7 +321,7 @@ export const getItemShopCatalog = () => {
       giftInfo: {},
       refundable: false,
       metaInfo: [
-        { key: "SectionId", value: "Featured" },
+        { key: "SectionId", value: offer.section },
         { key: "TileSize", value: tileSize },
       ],
       displayAssetPath: "",
@@ -309,8 +349,8 @@ export const getItemShopCatalog = () => {
         catalogEntries: [],
       },
       {
-        name: "BRSeason6",
-        catalogEntries: getBattlePassCatalogEntries(),
+        name: `BRSeason${season}`,
+        catalogEntries: getBattlePassCatalogEntries(battlePassCatalogOffers),
       },
     ],
   };

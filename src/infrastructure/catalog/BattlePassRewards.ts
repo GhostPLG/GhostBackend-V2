@@ -22,8 +22,8 @@ const validateRewardTiers = (
   value: unknown,
   name: string
 ): BattlePassRewardTier[] => {
-  if (!Array.isArray(value) || value.length !== 100) {
-    throw new Error(`${name} must contain exactly 100 level entries`);
+  if (!Array.isArray(value) || value.length < 1 || value.length > 100) {
+    throw new Error(`${name} must contain between 1 and 100 level entries`);
   }
 
   return value.map((tier, index) => {
@@ -92,8 +92,13 @@ export const getBattlePassRewardTable = (
   const battleBundleOfferId = parsed.battleBundleOfferId;
   const battlePassOfferId = parsed.battlePassOfferId;
   const tierOfferId = parsed.tierOfferId;
-  if (typeof battleBundleOfferId !== "string" || !battleBundleOfferId) {
-    throw new Error("Invalid battleBundleOfferId in Battle Pass reward configuration");
+  if (
+    battleBundleOfferId !== undefined &&
+    (typeof battleBundleOfferId !== "string" || !battleBundleOfferId)
+  ) {
+    throw new Error(
+      "Invalid battleBundleOfferId in Battle Pass reward configuration"
+    );
   }
   if (typeof battlePassOfferId !== "string" || !battlePassOfferId) {
     throw new Error("Invalid battlePassOfferId in Battle Pass reward configuration");
@@ -102,15 +107,21 @@ export const getBattlePassRewardTable = (
     throw new Error("Invalid tierOfferId in Battle Pass reward configuration");
   }
 
+  const paidRewards = validateRewardTiers(parsed.paidRewards, "paidRewards");
+  const freeRewards = validateRewardTiers(parsed.freeRewards, "freeRewards");
+  if (paidRewards.length !== freeRewards.length) {
+    throw new Error("paidRewards and freeRewards must have the same number of levels");
+  }
+
   return {
-    battleBundleOfferId,
+    ...(typeof battleBundleOfferId === "string" ? { battleBundleOfferId } : {}),
     battlePassOfferId,
     tierOfferId,
     seasonXpToNextLevel: validateSeasonXpCurve(
       parsed.seasonXpToNextLevel,
       season
     ),
-    paidRewards: validateRewardTiers(parsed.paidRewards, "paidRewards"),
-    freeRewards: validateRewardTiers(parsed.freeRewards, "freeRewards"),
+    paidRewards,
+    freeRewards,
   };
 };

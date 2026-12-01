@@ -18,7 +18,7 @@ export interface McpCommandResult {
 export type BattlePassRewardTier = Record<string, number>;
 
 export interface BattlePassRewardTable {
-  battleBundleOfferId: string;
+  battleBundleOfferId?: string;
   battlePassOfferId: string;
   tierOfferId: string;
   seasonXpToNextLevel: number[];
@@ -30,9 +30,9 @@ export type CatalogPurchaseResult =
   | {
       ok: true;
       athenaProfile: Profile;
-      commonCoreProfile: Profile;
+      currencyProfile: Profile;
       athenaChanges: ProfileChange[];
-      commonCoreChanges: ProfileChange[];
+      currencyProfileChanges: ProfileChange[];
       price: number;
       lootResult: Array<Record<string, unknown>>;
     }
@@ -1326,7 +1326,7 @@ export const removeGiftBox = (
 
 export const purchaseCatalogOffer = (
   athenaProfile: Profile,
-  commonCoreProfile: Profile,
+  currencyProfile: Profile,
   offer: CatalogOffer,
   purchaseQuantity = 1,
   rewardTable?: BattlePassRewardTable
@@ -1386,8 +1386,9 @@ export const purchaseCatalogOffer = (
         ? currentLevel
         : 1;
     if (
-      currentBookLevel >= 100 ||
-      purchaseQuantity > 100 - currentBookLevel
+      currentBookLevel >= (rewardTable?.paidRewards.length ?? 100) ||
+      purchaseQuantity >
+        (rewardTable?.paidRewards.length ?? 100) - currentBookLevel
     ) {
       return { ok: false, reason: "battle_pass_tier_limit" };
     }
@@ -1398,12 +1399,12 @@ export const purchaseCatalogOffer = (
     return { ok: false, reason: "invalid_purchase_quantity" };
   }
 
-  const currencyItemId = Object.keys(commonCoreProfile.items).find(
-    (id) => commonCoreProfile.items[id].templateId === MTX_CURRENCY_TEMPLATE
+  const currencyItemId = Object.keys(currencyProfile.items).find(
+    (id) => currencyProfile.items[id].templateId === MTX_CURRENCY_TEMPLATE
   );
   if (!currencyItemId) return { ok: false, reason: "currency_missing" };
 
-  const currentBalance = commonCoreProfile.items[currencyItemId].quantity;
+  const currentBalance = currencyProfile.items[currencyItemId].quantity;
   if (!Number.isSafeInteger(currentBalance) || currentBalance < 0) {
     return { ok: false, reason: "currency_missing" };
   }
@@ -1412,9 +1413,9 @@ export const purchaseCatalogOffer = (
   }
 
   const updatedAthena = structuredClone(athenaProfile);
-  const updatedCommonCore = structuredClone(commonCoreProfile);
+  const updatedCurrencyProfile = structuredClone(currencyProfile);
   const athenaChanges: ProfileChange[] = [];
-  const commonCoreChanges: ProfileChange[] = [];
+  const currencyProfileChanges: ProfileChange[] = [];
   let paidLoot: Array<Record<string, unknown>> = [];
   let lootResult: Array<Record<string, unknown>> = [];
 
@@ -1457,7 +1458,10 @@ export const purchaseCatalogOffer = (
         Number.isSafeInteger(currentLevel) && currentLevel > 0
           ? currentLevel
           : 1;
-      attributes.book_level = Math.min(startingLevel + offer.grantLevels, 100);
+      attributes.book_level = Math.min(
+        startingLevel + offer.grantLevels,
+        rewardTable!.paidRewards.length
+      );
       athenaChanges.push({
         changeType: "statModified",
         name: "book_level",
@@ -1467,13 +1471,13 @@ export const purchaseCatalogOffer = (
 
     const rewardResult = grantBattlePassRewards(
       updatedAthena,
-      updatedCommonCore,
+      updatedCurrencyProfile,
       rewardTable!,
       offer.season,
       Number(attributes.book_level) || 1
     );
     athenaChanges.push(...rewardResult.athenaChanges);
-    commonCoreChanges.push(...rewardResult.commonCoreChanges);
+    currencyProfileChanges.push(...rewardResult.commonCoreChanges);
     paidLoot = rewardResult.paidLoot;
     lootResult = paidLoot;
     const purchaseRecord = purchasedOffers[purchasedOffers.length - 1];
@@ -1489,17 +1493,17 @@ export const purchaseCatalogOffer = (
       },
       quantity: 1,
     };
-    updatedCommonCore.items[giftBoxId] = giftBox;
-    commonCoreChanges.push({
+    updatedCurrencyProfile.items[giftBoxId] = giftBox;
+    currencyProfileChanges.push({
       changeType: "itemAdded",
       itemId: giftBoxId,
       item: giftBox,
     });
 
     const tokenTemplateId = `Token:athena_s${offer.season}_nobattlebundleoption_token`;
-    const existingTokenId = Object.keys(updatedCommonCore.items).find(
+    const existingTokenId = Object.keys(updatedCurrencyProfile.items).find(
       (id) =>
-        updatedCommonCore.items[id].templateId.toLowerCase() ===
+        updatedCurrencyProfile.items[id].templateId.toLowerCase() ===
         tokenTemplateId.toLowerCase()
     );
     if (!existingTokenId) {
@@ -1515,8 +1519,8 @@ export const purchaseCatalogOffer = (
         },
         quantity: 1,
       };
-      updatedCommonCore.items[tokenId] = token;
-      commonCoreChanges.push({
+      updatedCurrencyProfile.items[tokenId] = token;
+      currencyProfileChanges.push({
         changeType: "itemAdded",
         itemId: tokenId,
         item: token,
@@ -1560,13 +1564,13 @@ export const purchaseCatalogOffer = (
 
     const rewardResult = grantBattlePassRewards(
       updatedAthena,
-      updatedCommonCore,
+      updatedCurrencyProfile,
       rewardTable!,
       offer.season,
       Number(attributes.book_level)
     );
     athenaChanges.push(...rewardResult.athenaChanges);
-    commonCoreChanges.push(...rewardResult.commonCoreChanges);
+    currencyProfileChanges.push(...rewardResult.commonCoreChanges);
     lootResult = rewardResult.lootResult;
 
     const giftBoxId = uuid().replace(/-/g, "");
@@ -1579,8 +1583,8 @@ export const purchaseCatalogOffer = (
       },
       quantity: 1,
     };
-    updatedCommonCore.items[giftBoxId] = giftBox;
-    commonCoreChanges.push({
+    updatedCurrencyProfile.items[giftBoxId] = giftBox;
+    currencyProfileChanges.push({
       changeType: "itemAdded",
       itemId: giftBoxId,
       item: giftBox,
@@ -1615,25 +1619,25 @@ export const purchaseCatalogOffer = (
   }
 
   if (totalPrice > 0) {
-    updatedCommonCore.items[currencyItemId].quantity =
-      updatedCommonCore.items[currencyItemId].quantity - totalPrice;
+    updatedCurrencyProfile.items[currencyItemId].quantity =
+      updatedCurrencyProfile.items[currencyItemId].quantity - totalPrice;
     setQuantityChange(
-      commonCoreChanges,
+      currencyProfileChanges,
       currencyItemId,
-      updatedCommonCore.items[currencyItemId].quantity
+      updatedCurrencyProfile.items[currencyItemId].quantity
     );
-    bumpRevision(updatedCommonCore);
-  } else if (commonCoreChanges.length > 0) {
-    bumpRevision(updatedCommonCore);
+    bumpRevision(updatedCurrencyProfile);
+  } else if (currencyProfileChanges.length > 0) {
+    bumpRevision(updatedCurrencyProfile);
   }
 
   bumpRevision(updatedAthena);
   return {
     ok: true,
     athenaProfile: updatedAthena,
-    commonCoreProfile: updatedCommonCore,
+    currencyProfile: updatedCurrencyProfile,
     athenaChanges,
-    commonCoreChanges,
+    currencyProfileChanges,
     price: totalPrice,
     lootResult,
   };

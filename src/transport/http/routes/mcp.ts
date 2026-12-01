@@ -5,7 +5,7 @@ import {
   isProfileId,
   ProfileId,
   seedProfile,
-} from "../../../infrastructure/catalog/fortnite-6.31";
+} from "../../../infrastructure/catalog/fortnite";
 import { fullProfileUpdate, deltaUpdate } from "../../../domain/profile/envelope";
 import { profileNotFound } from "../middleware/errors";
 import { Profile, bumpRevision } from "../../../domain/profile/Profile";
@@ -23,6 +23,7 @@ import {
 import { findCatalogOffer } from "../../../infrastructure/catalog/ItemShop";
 import { getBattlePassRewardTable } from "../../../infrastructure/catalog/BattlePassRewards";
 import { epicError } from "../middleware/error";
+import { resolveAdapter } from "../../../domain/build/adapter";
 
 export const mcpRouter = Router();
 const profiles = new ProfileRepository();
@@ -49,7 +50,8 @@ const ownsBannerTemplate = (
 
 const loadOrSeedProfile = async (
   accountId: string,
-  profileId: ProfileId
+  profileId: ProfileId,
+  adapter = resolveAdapter(undefined)
 ): Promise<Profile> => {
   let profile = await profiles.load(accountId, profileId);
 
@@ -57,7 +59,7 @@ const loadOrSeedProfile = async (
     console.warn(
       `[mcp][seed] perfil ${profileId} da conta ${accountId} não existia — semeando perfil default silenciosamente`
     );
-    const seeded = seedProfile(accountId, profileId);
+    const seeded = seedProfile(accountId, profileId, adapter.season);
     const toSave: Profile = {
       ...seeded,
       rvn: 1,
@@ -69,6 +71,7 @@ const loadOrSeedProfile = async (
   }
 
   if (
+    adapter.supportsBattlePass &&
     profileId === "athena" &&
     Array.isArray(profile.stats.attributes.purchased_bp_offers)
   ) {
@@ -78,7 +81,13 @@ const loadOrSeedProfile = async (
       profile.stats.attributes.purchased_bp_offers.map((entry) => {
         if (typeof entry !== "string") return entry;
         const offer = findCatalogOffer(entry);
-        if (!offer || offer.type !== "battle_pass") return entry;
+        if (
+          !offer ||
+          offer.type !== "battle_pass" ||
+          offer.season !== adapter.season
+        ) {
+          return entry;
+        }
         migrated = true;
         migratedSeasonNumber = offer.season;
         return {
@@ -117,13 +126,84 @@ const loadOrSeedProfile = async (
     }
   }
 
+  if (profileId === "athena") {
+    const attributes = profile.stats.attributes;
+    const seasonChanged = attributes.season_num !== adapter.season;
+    const dailyQuestIds = adapter.supportsDailyQuests
+      ? []
+      : Object.entries(profile.items)
+          .filter(([, item]) =>
+            /^Quest:AthenaDaily/i.test(item.templateId)
+          )
+          .map(([itemId]) => itemId);
+    const questManager = attributes.quest_manager;
+    const questManagerNeedsReset =
+      !adapter.supportsDailyQuests &&
+      typeof questManager === "object" &&
+      questManager !== null &&
+      Object.keys(questManager).length > 0;
+    const passDataNeedsReset =
+      (seasonChanged || !adapter.supportsBattlePass) &&
+      (attributes.book_purchased === true ||
+        attributes.book_level !== 1 ||
+        attributes.book_xp !== 0 ||
+        (Array.isArray(attributes.purchased_bp_offers) &&
+          attributes.purchased_bp_offers.length > 0) ||
+        (Array.isArray(attributes.purchased_battle_pass_tier_offers) &&
+          attributes.purchased_battle_pass_tier_offers.length > 0));
+    const needsSeasonUpdate =
+      attributes.season_num !== adapter.season ||
+      dailyQuestIds.length > 0 ||
+      questManagerNeedsReset ||
+      passDataNeedsReset;
+
+    if (needsSeasonUpdate) {
+      const updatedProfile = structuredClone(profile);
+      const updatedAttributes = updatedProfile.stats.attributes;
+      updatedAttributes.season_num = adapter.season;
+      for (const itemId of dailyQuestIds) delete updatedProfile.items[itemId];
+      if (!adapter.supportsDailyQuests) {
+        updatedAttributes.quest_manager = {};
+      }
+      if (
+        !adapter.supportsBattlePass ||
+        seasonChanged
+      ) {
+        updatedAttributes.book_purchased = false;
+        updatedAttributes.book_level = 1;
+        updatedAttributes.book_xp = 0;
+        updatedAttributes.purchased_bp_offers = [];
+        updatedAttributes.purchased_battle_pass_tier_offers = [];
+      }
+      bumpRevision(updatedProfile);
+      const saved = await profiles.saveIfRevision(
+        updatedProfile,
+        profile.rvn
+      );
+      if (!saved) {
+        throw new Error(
+          `Failed to migrate Athena profile to season ${adapter.season} for ${accountId}`
+        );
+      }
+      profile = saved;
+      console.log(
+        `[profile] migrated Athena season | account=${accountId} | season=${adapter.season} | removedDailyQuests=${dailyQuestIds.length}`
+      );
+    }
+  }
+
   return profile;
 };
 
 const resolveProfile = async (
   req: AuthenticatedRequest,
   res: any
-): Promise<{ profile: Profile; profileId: string } | null> => {
+): Promise<{
+  profile: Profile;
+  profileId: ProfileId;
+  adapter: ReturnType<typeof resolveAdapter>;
+} | null> => {
+  const adapter = resolveAdapter(req.get("user-agent"));
   const profileId = String(req.query.profileId ?? "athena");
 
   if (!isProfileId(profileId)) {
@@ -151,8 +231,12 @@ const resolveProfile = async (
     );
   }
 
-  const profile = await loadOrSeedProfile(accountId, profileId);
-  return { profile, profileId };
+  const profile = await loadOrSeedProfile(
+    accountId,
+    profileId,
+    adapter
+  );
+  return { profile, profileId, adapter };
 };
 
 mcpRouter.post(
@@ -174,7 +258,7 @@ mcpRouter.post(
       if (!ctx) return;
 
       let profile = ctx.profile;
-      if (ctx.profileId === "athena") {
+      if (ctx.profileId === "athena" && ctx.adapter.supportsDailyQuests) {
         const dailyQuestResult = ensureDailyQuests(profile);
         if (dailyQuestResult.profileChanges.length > 0) {
           const saved = await profiles.saveIfRevision(
@@ -195,15 +279,16 @@ mcpRouter.post(
       }
 
       if (
+        ctx.adapter.supportsBattlePass &&
         ctx.profileId === "athena" &&
         profile.stats.attributes.book_purchased === true &&
-        profile.stats.attributes.season_num === 6
+        profile.stats.attributes.season_num === ctx.adapter.season
       ) {
         const updatedProfile = structuredClone(profile);
         const rewardResult = reconcileBattlePassRewards(
           updatedProfile,
-          getBattlePassRewardTable(6),
-          6
+          getBattlePassRewardTable(ctx.adapter.season),
+          ctx.adapter.season
         );
         if (rewardResult.athenaChanges.length > 0) {
           bumpRevision(updatedProfile);
@@ -542,7 +627,10 @@ mcpRouter.post(
     try {
       const ctx = await resolveProfile(req, res);
       if (!ctx) return;
-      if (ctx.profileId !== "athena") {
+      if (
+        ctx.profileId !== "athena" ||
+        !ctx.adapter.supportsDailyQuests
+      ) {
         return res.json(deltaUpdate(ctx.profile, ctx.profile.rvn, []));
       }
 
@@ -581,6 +669,15 @@ mcpRouter.post(
       const ctx = await resolveProfile(req, res);
       if (!ctx) return;
       const questId = req.body?.questId;
+      if (!ctx.adapter.supportsDailyQuests) {
+        return epicError(
+          res,
+          410,
+          "errors.com.epicgames.modules.gamesubcatalog.purchase_not_allowed",
+          "Daily quests are disabled for this build.",
+          28004
+        );
+      }
       if (ctx.profileId !== "athena" || typeof questId !== "string") {
         return epicError(
           res,
@@ -673,17 +770,29 @@ mcpRouter.post(
     try {
       const ctx = await resolveProfile(req, res);
       if (!ctx) return;
-      if (ctx.profileId !== "common_core") {
+      const isSupportedCurrencyProfile =
+        ctx.profileId === "common_core" ||
+        (ctx.profileId === "profile0" && ctx.adapter.season === 2);
+      if (!isSupportedCurrencyProfile) {
         return epicError(
           res,
           400,
           "errors.com.epicgames.fortnite.invalid_profile",
-          "PurchaseCatalogEntry is only valid on the common_core profile",
+          "PurchaseCatalogEntry requires common_core or profile0 for Season 2",
           12801
         );
       }
 
       const offerId = req.body?.offerId;
+      if (!ctx.adapter.supportsItemShop) {
+        return epicError(
+          res,
+          404,
+          "errors.com.epicgames.fortnite.id_invalid",
+          "The catalog is disabled for this build.",
+          16027
+        );
+      }
       if (typeof offerId !== "string") {
         return epicError(
           res,
@@ -701,6 +810,15 @@ mcpRouter.post(
           404,
           "errors.com.epicgames.fortnite.id_invalid",
           `Offer ID (id: "${offerId}") not found`,
+          16027
+        );
+      }
+      if (offer.type !== "item" && offer.season !== ctx.adapter.season) {
+        return epicError(
+          res,
+          404,
+          "errors.com.epicgames.fortnite.id_invalid",
+          `Offer ID (id: "${offerId}") is not available for Season ${ctx.adapter.season}`,
           16027
         );
       }
@@ -744,10 +862,11 @@ mcpRouter.post(
         );
       }
 
-      const commonCore = ctx.profile;
+      const currencyProfile = ctx.profile;
       const athena = await loadOrSeedProfile(
         req.account!.accountId,
-        "athena"
+        "athena",
+        ctx.adapter
       );
       const rewardTable =
         offer.type === "item"
@@ -755,7 +874,7 @@ mcpRouter.post(
           : getBattlePassRewardTable(offer.season);
       const result = purchaseCatalogOffer(
         athena,
-        commonCore,
+        currencyProfile,
         offer,
         purchaseQuantity,
         rewardTable
@@ -802,22 +921,22 @@ mcpRouter.post(
         return epicError(res, 403, errorCode, message, errorNumber);
       }
 
-      let savedCommonCore = commonCore;
-      if (result.commonCoreChanges.length > 0) {
+      let savedCurrencyProfile = currencyProfile;
+      if (result.currencyProfileChanges.length > 0) {
         const saved = await profiles.saveIfRevision(
-          result.commonCoreProfile,
-          commonCore.rvn
+          result.currencyProfile,
+          currencyProfile.rvn
         );
         if (!saved) {
           return epicError(
             res,
             409,
             "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
-            "The common_core profile changed. Retry the purchase.",
+            "The currency profile changed. Retry the purchase.",
             12813
           );
         }
-        savedCommonCore = saved;
+        savedCurrencyProfile = saved;
       }
 
       const savedAthena = await profiles.saveIfRevision(
@@ -825,15 +944,15 @@ mcpRouter.post(
         athena.rvn
       );
       if (!savedAthena) {
-        if (result.commonCoreChanges.length > 0) {
-          const refundedCommonCore = structuredClone(commonCore);
-          refundedCommonCore.rvn = savedCommonCore.rvn + 1;
-          refundedCommonCore.commandRevision =
-            savedCommonCore.commandRevision + 1;
-          refundedCommonCore.updatedAt = new Date().toISOString();
+        if (result.currencyProfileChanges.length > 0) {
+          const refundedCurrencyProfile = structuredClone(currencyProfile);
+          refundedCurrencyProfile.rvn = savedCurrencyProfile.rvn + 1;
+          refundedCurrencyProfile.commandRevision =
+            savedCurrencyProfile.commandRevision + 1;
+          refundedCurrencyProfile.updatedAt = new Date().toISOString();
           const refunded = await profiles.saveIfRevision(
-            refundedCommonCore,
-            savedCommonCore.rvn
+            refundedCurrencyProfile,
+            savedCurrencyProfile.rvn
           );
           if (!refunded) {
             console.error(
@@ -859,9 +978,9 @@ mcpRouter.post(
 
       const response = {
         ...deltaUpdate(
-          savedCommonCore,
-          commonCore.rvn,
-          result.commonCoreChanges
+          savedCurrencyProfile,
+          currencyProfile.rvn,
+          result.currencyProfileChanges
         ),
         notifications: [
           {
