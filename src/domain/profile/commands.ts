@@ -1,5 +1,5 @@
 // src/domain/profile/commands.ts
-import { createHash } from "crypto";
+import { createHash, randomInt } from "crypto";
 import {
   Profile,
   ProfileChange,
@@ -1269,18 +1269,15 @@ export const ensureDailyQuests = (
   const existingTemplates = new Set(
     activeDailyQuests.map((item) => item.templateId.toLowerCase())
   );
-  const seed = `${profile.accountId}:${today}`;
   const candidates = dailyQuestDefinitions
-    .filter((quest) => !existingTemplates.has(quest.templateId.toLowerCase()))
-    .sort((left, right) => {
-      const leftHash = createHash("sha256")
-        .update(`${seed}:${left.templateId}`)
-        .digest("hex");
-      const rightHash = createHash("sha256")
-        .update(`${seed}:${right.templateId}`)
-        .digest("hex");
-      return leftHash.localeCompare(rightHash);
-    });
+    .filter((quest) => !existingTemplates.has(quest.templateId.toLowerCase()));
+  for (let index = candidates.length - 1; index > 0; index -= 1) {
+    const otherIndex = randomInt(index + 1);
+    [candidates[index], candidates[otherIndex]] = [
+      candidates[otherIndex],
+      candidates[index],
+    ];
+  }
 
   const questsToCreate = Math.max(0, 3 - activeDailyQuests.length);
   for (const quest of candidates.slice(0, questsToCreate)) {
