@@ -373,7 +373,6 @@ mcpRouter.post(
       if (
         ctx.adapter.supportsBattlePass &&
         ctx.profileId === "athena" &&
-        profile.stats.attributes.book_purchased === true &&
         profile.stats.attributes.season_num === ctx.adapter.season
       ) {
         const currencyProfileId =

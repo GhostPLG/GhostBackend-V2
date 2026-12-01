@@ -340,8 +340,7 @@ const grantBattlePassRewards = (
   commonCore: Profile,
   table: BattlePassRewardTable,
   season: number,
-  throughLevel: number,
-  reconcileOnly = false
+  throughLevel: number
 ): BattlePassGrantResult => {
   const athenaChanges: ProfileChange[] = [];
   const commonCoreChanges: ProfileChange[] = [];
@@ -591,11 +590,11 @@ const grantBattlePassRewards = (
           continue;
         }
 
-        if (!tierClaimed && !reconcileOnly) {
+        if (!tierClaimed) {
           grantItem(templateId, quantity, track.name);
         }
       }
-      if (!tierClaimed && !reconcileOnly) {
+      if (!tierClaimed) {
         claims.push(claimKey);
         claimed.add(claimKey);
       }
@@ -637,8 +636,7 @@ export const reconcileBattlePassRewards = (
     currencyProfile,
     table,
     season,
-    bookLevel,
-    true
+    bookLevel
   );
 };
 
