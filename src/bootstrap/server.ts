@@ -19,21 +19,6 @@ import { profileLoader } from "../infrastructure/catalog/ProfileLoader";
 
 const app = express();
 
-// Rate limiting para proteger contra brute force
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutos
-  max: 100, // limite de 100 requests por IP
-  message: {
-    errorCode: "errors.com.epicgames.common.too_many_requests",
-    errorMessage: "Too many requests, please try again later",
-    numericErrorCode: 1020,
-    originatingService: "any",
-    intent: "prod",
-  },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
 // Limiter mais restritivo para endpoints críticos
 const oauthLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -74,8 +59,7 @@ app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
-// Aplicar rate limiting
-app.use(authLimiter);
+// Limitar tentativas de login sem bloquear o tráfego normal do jogo.
 app.use(oauthLimiter);
 
 app.use(oauthRouter);
