@@ -177,6 +177,8 @@ const start = (ws: WebSocket, s: MatchSession): void => {
             sessionId: s.sessionId,
             joinDelaySec: 1,
           });
+          // The client advances to the assigned session after a normal service close.
+          ws.close(1000);
         }, 2000);
       }, 4000);
     }, 1000);
