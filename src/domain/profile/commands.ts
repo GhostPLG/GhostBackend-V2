@@ -20,6 +20,8 @@ export type DailyQuestClaimResult =
       ok: true;
       changedProfile: Profile;
       profileChanges: ProfileChange[];
+      changedCurrencyProfile: Profile;
+      currencyProfileChanges: ProfileChange[];
       questTemplateId: string;
       lootItems: Array<Record<string, unknown>>;
     }
@@ -163,13 +165,71 @@ const setStatChange = (
   changes.push({ changeType: "statModified", name, value });
 };
 
+const BATTLE_STAR_TEMPLATE = "AccountResource:AthenaSeasonalBP";
+
+const grantBattleStars = (
+  profile: Profile,
+  changes: ProfileChange[],
+  quantity: number
+): Record<string, unknown> | undefined => {
+  if (!Number.isSafeInteger(quantity) || quantity < 0) {
+    throw new Error("Invalid Battle Pass star quantity");
+  }
+  if (quantity === 0) return undefined;
+
+  const itemId = Object.keys(profile.items).find(
+    (id) =>
+      profile.items[id].templateId.toLowerCase() ===
+      BATTLE_STAR_TEMPLATE.toLowerCase()
+  );
+  if (itemId) {
+    const item = profile.items[itemId];
+    const newQuantity = item.quantity + quantity;
+    if (!Number.isSafeInteger(newQuantity)) {
+      throw new Error("Invalid Battle Pass star quantity");
+    }
+    item.quantity = newQuantity;
+    setQuantityChange(changes, itemId, newQuantity);
+    return {
+      itemType: item.templateId,
+      itemGuid: itemId,
+      itemProfile: profile.profileId,
+      quantity,
+    };
+  }
+
+  const item = {
+    templateId: BATTLE_STAR_TEMPLATE,
+    attributes: {
+      max_level_bonus: 0,
+      level: 1,
+      item_seen: true,
+      xp: 0,
+      favorite: false,
+    },
+    quantity,
+  };
+  profile.items[BATTLE_STAR_TEMPLATE] = item;
+  changes.push({
+    changeType: "itemAdded",
+    itemId: BATTLE_STAR_TEMPLATE,
+    item,
+  });
+  return {
+    itemType: BATTLE_STAR_TEMPLATE,
+    itemGuid: BATTLE_STAR_TEMPLATE,
+    itemProfile: profile.profileId,
+    quantity,
+  };
+};
+
 const grantSeasonXpToProfile = (
   profile: Profile,
   table: BattlePassRewardTable,
   season: number,
   quantity: number,
   changes: ProfileChange[]
-): void => {
+): number => {
   const attributes = profile.stats.attributes;
   const maxLevel = table.seasonXpToNextLevel.length + 1;
   const currentLevel = attributes.level ?? 1;
@@ -221,6 +281,11 @@ const grantSeasonXpToProfile = (
   setStatChange(changes, "xp", xp);
   setStatChange(changes, "level", level);
   setStatChange(changes, "accountLevel", accountLevel);
+  return (
+    level -
+    currentLevel +
+    (Math.floor(level / 5) - Math.floor(currentLevel / 5)) * 5
+  );
 };
 
 const grantBattlePassRewards = (
@@ -286,7 +351,12 @@ const grantBattlePassRewards = (
     const isHomebaseBanner = templateId
       .toLowerCase()
       .startsWith("homebasebannericon:");
-    const targetProfile = isMtxReward || isHomebaseBanner ? commonCore : athena;
+    const isBattleStarReward =
+      templateId.toLowerCase() === BATTLE_STAR_TEMPLATE.toLowerCase();
+    const targetProfile =
+      isMtxReward || isHomebaseBanner || isBattleStarReward
+        ? commonCore
+        : athena;
     const targetChanges =
       targetProfile === commonCore ? commonCoreChanges : athenaChanges;
     const existingId = Object.keys(targetProfile.items).find(
@@ -451,13 +521,14 @@ const grantBattlePassRewards = (
         if (normalizedTemplateId === SEASONAL_XP_TEMPLATE.toLowerCase()) {
           const xpClaimKey = `${season}:${track.name}:season-xp:${level}`;
           if (!claimed.has(xpClaimKey)) {
-            grantSeasonXpToProfile(
+            const levelStars = grantSeasonXpToProfile(
               athena,
               table,
               season,
               quantity,
               athenaChanges
             );
+            grantBattleStars(commonCore, commonCoreChanges, levelStars);
             claims.push(xpClaimKey);
             claimed.add(xpClaimKey);
           }
@@ -1319,10 +1390,14 @@ export const updateDailyQuestProgress = (
 
 export const claimDailyQuestReward = (
   profile: Profile,
+  currencyProfile: Profile,
   questIdOrTemplateId: string,
   table: BattlePassRewardTable
 ): DailyQuestClaimResult => {
-  if (profile.profileId !== "athena") {
+  if (
+    profile.profileId !== "athena" ||
+    currencyProfile.profileId === "athena"
+  ) {
     return { ok: false, reason: "quest_not_found" };
   }
 
@@ -1352,6 +1427,8 @@ export const claimDailyQuestReward = (
       ok: true,
       changedProfile: profile,
       profileChanges: [],
+      changedCurrencyProfile: currencyProfile,
+      currencyProfileChanges: [],
       questTemplateId: quest.templateId,
       lootItems: [],
     };
@@ -1378,9 +1455,13 @@ export const claimDailyQuestReward = (
   if (typeof season !== "number" || !Number.isSafeInteger(season)) {
     return { ok: false, reason: "reward_unavailable" };
   }
+  const expectedCurrencyProfileId =
+    season === 2 ? "profile0" : "common_core";
+  if (currencyProfile.profileId !== expectedCurrencyProfileId) {
+    return { ok: false, reason: "reward_unavailable" };
+  }
 
   const seasonalXpTemplate = SEASONAL_XP_TEMPLATE.toLowerCase();
-  const seasonalBpTemplate = "accountresource:athenaseasonalbp";
   const rewards = Object.entries(definition.rewards);
   if (
     rewards.length === 0 ||
@@ -1388,7 +1469,7 @@ export const claimDailyQuestReward = (
       const normalizedTemplateId = templateId.toLowerCase();
       return (
         (normalizedTemplateId !== seasonalXpTemplate &&
-          normalizedTemplateId !== seasonalBpTemplate) ||
+          normalizedTemplateId !== BATTLE_STAR_TEMPLATE.toLowerCase()) ||
         !Number.isSafeInteger(quantity) ||
         quantity <= 0
       );
@@ -1397,71 +1478,58 @@ export const claimDailyQuestReward = (
     return { ok: false, reason: "reward_unavailable" };
   }
 
+  let configuredXp = 0;
+  let configuredBattleStars = 0;
+  for (const [templateId, quantity] of rewards) {
+    if (templateId.toLowerCase() === seasonalXpTemplate) {
+      configuredXp += quantity;
+    } else {
+      configuredBattleStars += quantity;
+    }
+  }
+  const bookLevel = profile.stats.attributes.book_level;
+  const maxBookLevel = Math.max(
+    table.paidRewards.length,
+    table.freeRewards.length
+  );
+  if (
+    !Number.isSafeInteger(configuredXp) ||
+    !Number.isSafeInteger(configuredBattleStars) ||
+    typeof bookLevel !== "number" ||
+    !Number.isSafeInteger(bookLevel) ||
+    bookLevel < 0 ||
+    maxBookLevel < 1
+  ) {
+    return { ok: false, reason: "reward_unavailable" };
+  }
+
+  const atTierCap = bookLevel >= maxBookLevel;
+  const xpQuantity = atTierCap ? 1000 : configuredXp;
+  const questBattleStars = atTierCap ? 0 : configuredBattleStars;
+  if (xpQuantity <= 0 || (!atTierCap && questBattleStars <= 0)) {
+    return { ok: false, reason: "reward_unavailable" };
+  }
+
   const updated = structuredClone(profile);
   const updatedQuest = updated.items[questId];
   const profileChanges: ProfileChange[] = [];
   const lootItems: Array<Record<string, unknown>> = [];
-  for (const [templateId, quantity] of rewards) {
-    if (templateId.toLowerCase() === seasonalXpTemplate) {
-      grantSeasonXpToProfile(
-        updated,
-        table,
-        season,
-        quantity,
-        profileChanges
-      );
-      continue;
-    }
-
-    const itemId = Object.keys(updated.items).find(
-      (id) =>
-        updated.items[id].templateId.toLowerCase() ===
-        seasonalBpTemplate
-    );
-    if (itemId) {
-      const item = updated.items[itemId];
-      const newQuantity = item.quantity + quantity;
-      if (!Number.isSafeInteger(newQuantity)) {
-        return { ok: false, reason: "reward_unavailable" };
-      }
-      item.quantity = newQuantity;
-      profileChanges.push({
-        changeType: "itemQuantityChanged",
-        itemId,
-        quantity: newQuantity,
-      });
-      lootItems.push({
-        itemType: templateId,
-        itemGuid: itemId,
-        itemProfile: "athena",
-        quantity,
-      });
-    } else {
-      const item = {
-        templateId,
-        attributes: {
-          max_level_bonus: 0,
-          level: 1,
-          item_seen: false,
-          xp: 0,
-          variants: [],
-          favorite: false,
-        },
-        quantity,
-      };
-      updated.items[templateId] = item;
-      profileChanges.push({
-        changeType: "itemAdded",
-        itemId: templateId,
-        item,
-      });
-      lootItems.push({
-        itemType: templateId,
-        itemGuid: templateId,
-        itemProfile: "athena",
-        quantity,
-      });
-    }
+  const updatedCurrencyProfile = structuredClone(currencyProfile);
+  const currencyProfileChanges: ProfileChange[] = [];
+  const levelStars = grantSeasonXpToProfile(
+    updated,
+    table,
+    season,
+    xpQuantity,
+    profileChanges
+  );
+  const battleStarLoot = grantBattleStars(
+    updatedCurrencyProfile,
+    currencyProfileChanges,
+    questBattleStars + levelStars
+  );
+  if (battleStarLoot) {
+    lootItems.push(battleStarLoot);
   }
 
   const stateChangedAt = new Date().toISOString();
@@ -1483,10 +1551,15 @@ export const claimDailyQuestReward = (
   );
 
   bumpRevision(updated);
+  if (currencyProfileChanges.length > 0) {
+    bumpRevision(updatedCurrencyProfile);
+  }
   return {
     ok: true,
     changedProfile: updated,
     profileChanges,
+    changedCurrencyProfile: updatedCurrencyProfile,
+    currencyProfileChanges,
     questTemplateId: quest.templateId,
     lootItems,
   };

@@ -659,14 +659,27 @@ mcpRouter.post(
       }
 
       const rewardTable = getBattlePassRewardTable(ctx.adapter.season);
+      const currencyProfileId =
+        ctx.adapter.season === 2 ? "profile0" : "common_core";
       let profile = ctx.profile;
+      let currencyProfile = await loadOrSeedProfile(
+        req.params.accountId,
+        currencyProfileId,
+        ctx.adapter
+      );
       for (let attempt = 0; attempt < 3; attempt += 1) {
         if (attempt > 0) {
           profile = await profiles.load(req.params.accountId, "athena");
+          currencyProfile = await loadOrSeedProfile(
+            req.params.accountId,
+            currencyProfileId,
+            ctx.adapter
+          );
         }
 
         const result = claimDailyQuestReward(
           profile,
+          currencyProfile,
           questIdOrTemplateId,
           rewardTable
         );
@@ -700,13 +713,48 @@ mcpRouter.post(
           });
         }
 
+        let savedCurrencyProfile = currencyProfile;
+        if (result.currencyProfileChanges.length > 0) {
+          const saved = await profiles.saveIfRevision(
+            result.changedCurrencyProfile,
+            currencyProfile.rvn
+          );
+          if (!saved) continue;
+          savedCurrencyProfile = saved;
+        }
+
         const saved = await profiles.saveIfRevision(
           result.changedProfile,
           profile.rvn
         );
-        if (!saved) continue;
+        if (!saved) {
+          if (result.currencyProfileChanges.length > 0) {
+            const refundedCurrencyProfile = structuredClone(currencyProfile);
+            refundedCurrencyProfile.rvn = savedCurrencyProfile.rvn + 1;
+            refundedCurrencyProfile.commandRevision =
+              savedCurrencyProfile.commandRevision + 1;
+            refundedCurrencyProfile.updatedAt = new Date().toISOString();
+            const refunded = await profiles.saveIfRevision(
+              refundedCurrencyProfile,
+              savedCurrencyProfile.rvn
+            );
+            if (!refunded) {
+              console.error(
+                `[mcp] CRITICAL: failed to roll back daily quest stars after an athena revision conflict for ${req.account!.accountId}`
+              );
+              return epicError(
+                res,
+                500,
+                "errors.com.epicgames.fortnite.quest_reward_failed",
+                "The quest reward could not be completed safely. Contact the server administrator.",
+                12800
+              );
+            }
+          }
+          continue;
+        }
 
-        return res.json({
+        const response = {
           ...deltaUpdate(saved, profile.rvn, result.profileChanges),
           notifications: [
             {
@@ -716,7 +764,22 @@ mcpRouter.post(
               lootResult: { items: result.lootItems },
             },
           ],
-        });
+          ...(result.currencyProfileChanges.length > 0
+            ? {
+                multiUpdate: [
+                  {
+                    profileRevision: savedCurrencyProfile.rvn,
+                    profileId: savedCurrencyProfile.profileId,
+                    profileChangesBaseRevision: currencyProfile.rvn,
+                    profileChanges: result.currencyProfileChanges,
+                    profileCommandRevision:
+                      savedCurrencyProfile.commandRevision,
+                  },
+                ],
+              }
+            : {}),
+        };
+        return res.json(response);
       }
 
       return epicError(
