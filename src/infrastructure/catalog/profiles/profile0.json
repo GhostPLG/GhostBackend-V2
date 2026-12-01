@@ -32621,7 +32621,7 @@
         "xp": 0,
         "favorite": false
       },
-      "quantity": 1000000
+      "quantity": 0
     },
     "AccountResource:EventCurrency_Spring": {
       "templateId": "AccountResource:EventCurrency_Spring",

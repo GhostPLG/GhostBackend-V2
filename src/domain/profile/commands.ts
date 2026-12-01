@@ -4,7 +4,6 @@ import {
   Profile,
   ProfileChange,
   bumpRevision,
-  emptyProfile,
 } from "./Profile";
 import { v4 as uuid } from "uuid";
 import { getDailyQuests } from "../../infrastructure/catalog/DailyQuests";
@@ -166,6 +165,7 @@ const setStatChange = (
 };
 
 const BATTLE_STAR_TEMPLATE = "AccountResource:AthenaSeasonalBP";
+const LEGACY_BATTLE_STAR_SEED = 1_000_000;
 
 const grantBattleStars = (
   profile: Profile,
@@ -184,7 +184,12 @@ const grantBattleStars = (
   );
   if (itemId) {
     const item = profile.items[itemId];
-    const newQuantity = item.quantity + quantity;
+    // Older profile0 seeds gave this resource a non-playable 1,000,000 stack.
+    const earnedQuantity =
+      item.quantity >= LEGACY_BATTLE_STAR_SEED
+        ? item.quantity - LEGACY_BATTLE_STAR_SEED
+        : item.quantity;
+    const newQuantity = earnedQuantity + quantity;
     if (!Number.isSafeInteger(newQuantity)) {
       throw new Error("Invalid Battle Pass star quantity");
     }
@@ -281,11 +286,10 @@ const grantSeasonXpToProfile = (
   setStatChange(changes, "xp", xp);
   setStatChange(changes, "level", level);
   setStatChange(changes, "accountLevel", accountLevel);
-  return (
-    level -
-    currentLevel +
-    (Math.floor(level / 5) - Math.floor(currentLevel / 5)) * 5
-  );
+  const levelsGained = level - currentLevel;
+  const fifthLevelsGained =
+    Math.floor(level / 5) - Math.floor(currentLevel / 5);
+  return levelsGained + fifthLevelsGained * 4;
 };
 
 const grantBattlePassRewards = (
@@ -570,6 +574,7 @@ const grantBattlePassRewards = (
 
 export const reconcileBattlePassRewards = (
   athena: Profile,
+  currencyProfile: Profile,
   table: BattlePassRewardTable,
   season: number
 ): BattlePassGrantResult => {
@@ -584,7 +589,7 @@ export const reconcileBattlePassRewards = (
   }
   return grantBattlePassRewards(
     athena,
-    emptyProfile(athena.accountId, "common_core"),
+    currencyProfile,
     table,
     season,
     bookLevel,

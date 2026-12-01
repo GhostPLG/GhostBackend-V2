@@ -8,7 +8,11 @@ import {
 } from "../../../infrastructure/catalog/fortnite";
 import { fullProfileUpdate, deltaUpdate } from "../../../domain/profile/envelope";
 import { profileNotFound } from "../middleware/errors";
-import { Profile, bumpRevision } from "../../../domain/profile/Profile";
+import {
+  Profile,
+  ProfileChange,
+  bumpRevision,
+} from "../../../domain/profile/Profile";
 import {
   equipBattleRoyaleCustomization,
   claimDailyQuestReward,
@@ -261,6 +265,9 @@ mcpRouter.post(
       if (!ctx) return;
 
       let profile = ctx.profile;
+      let savedCurrencyProfile: Profile | undefined;
+      let currencyProfileForUpdate: Profile | undefined;
+      let currencyProfileChangesForUpdate: ProfileChange[] | undefined;
       if (ctx.profileId === "athena" && ctx.adapter.supportsDailyQuests) {
         const dailyQuestResult = ensureDailyQuests(profile);
         if (dailyQuestResult.profileChanges.length > 0) {
@@ -287,12 +294,42 @@ mcpRouter.post(
         profile.stats.attributes.book_purchased === true &&
         profile.stats.attributes.season_num === ctx.adapter.season
       ) {
+        const currencyProfileId =
+          ctx.adapter.season === 2 ? "profile0" : "common_core";
+        const currencyProfile = await loadOrSeedProfile(
+          req.params.accountId,
+          currencyProfileId,
+          ctx.adapter
+        );
         const updatedProfile = structuredClone(profile);
+        const updatedCurrencyProfile = structuredClone(currencyProfile);
         const rewardResult = reconcileBattlePassRewards(
           updatedProfile,
+          updatedCurrencyProfile,
           getBattlePassRewardTable(ctx.adapter.season),
           ctx.adapter.season
         );
+        if (rewardResult.commonCoreChanges.length > 0) {
+          bumpRevision(updatedCurrencyProfile);
+          const savedCurrency = await profiles.saveIfRevision(
+            updatedCurrencyProfile,
+            currencyProfile.rvn
+          );
+          if (!savedCurrency) {
+            return epicError(
+              res,
+              409,
+              "errors.com.epicgames.modules.profiles.profile_revision_mismatch",
+              "The currency profile changed. Retry loading the Battle Pass rewards.",
+              12813
+            );
+          }
+          savedCurrencyProfile = savedCurrency;
+          currencyProfileForUpdate = currencyProfile;
+          currencyProfileChangesForUpdate =
+            rewardResult.commonCoreChanges;
+        }
+
         if (rewardResult.athenaChanges.length > 0) {
           bumpRevision(updatedProfile);
           const saved = await profiles.saveIfRevision(
@@ -300,6 +337,29 @@ mcpRouter.post(
             profile.rvn
           );
           if (!saved) {
+            if (savedCurrencyProfile) {
+              const restoredCurrencyProfile = structuredClone(currencyProfile);
+              restoredCurrencyProfile.rvn = savedCurrencyProfile.rvn + 1;
+              restoredCurrencyProfile.commandRevision =
+                savedCurrencyProfile.commandRevision + 1;
+              restoredCurrencyProfile.updatedAt = new Date().toISOString();
+              const restored = await profiles.saveIfRevision(
+                restoredCurrencyProfile,
+                savedCurrencyProfile.rvn
+              );
+              if (!restored) {
+                console.error(
+                  `[battlepass] CRITICAL: failed to roll back level stars after an athena revision conflict for ${req.account!.accountId}`
+                );
+                return epicError(
+                  res,
+                  500,
+                  "errors.com.epicgames.fortnite.purchase_failed",
+                  "The Battle Pass reward update could not be completed safely. Contact the server administrator.",
+                  12800
+                );
+              }
+            }
             return epicError(
               res,
               409,
@@ -315,7 +375,23 @@ mcpRouter.post(
         }
       }
 
-      res.json(fullProfileUpdate(profile));
+      const response = fullProfileUpdate(profile);
+      if (
+        savedCurrencyProfile &&
+        currencyProfileForUpdate &&
+        currencyProfileChangesForUpdate
+      ) {
+        response.multiUpdate = [
+          {
+            profileRevision: savedCurrencyProfile.rvn,
+            profileId: savedCurrencyProfile.profileId,
+            profileChangesBaseRevision: currencyProfileForUpdate.rvn,
+            profileChanges: currencyProfileChangesForUpdate,
+            profileCommandRevision: savedCurrencyProfile.commandRevision,
+          },
+        ];
+      }
+      res.json(response);
 
       logProfileQueryTiming(
         profileQueryKey,
@@ -752,6 +828,18 @@ mcpRouter.post(
             }
           }
           continue;
+        }
+
+        const battleStarReward = result.lootItems.find(
+          (item) =>
+            typeof item.itemType === "string" &&
+            item.itemType.toLowerCase() ===
+              "accountresource:athenaseasonalbp"
+        );
+        if (battleStarReward) {
+          console.log(
+            `[quest] Battle Stars granted | account=${req.account!.accountId} | profile=${savedCurrencyProfile.profileId} | amount=${battleStarReward.quantity}`
+          );
         }
 
         const response = {
