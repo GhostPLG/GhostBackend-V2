@@ -3,6 +3,7 @@ import path from "path";
 
 export interface DailyQuestDefinition {
   templateId: string;
+  type: "AthenaDailyQuest" | "AthenaBattlePassQuest";
   objectives: string[];
   targets?: Record<string, number>;
   rewards?: Record<string, number>;
@@ -39,12 +40,28 @@ export const getDailyQuests = (season: number): DailyQuestDefinition[] => {
 
   const seen = new Set<string>();
   return parsed.map((entry, index) => {
+    const type =
+      typeof entry === "object" &&
+      entry !== null &&
+      !Array.isArray(entry) &&
+      entry.type === "AthenaBattlePassQuest"
+        ? "AthenaBattlePassQuest"
+        : "AthenaDailyQuest";
+    const expectedPrefix =
+      type === "AthenaBattlePassQuest"
+        ? "Quest:athena_battlepass_"
+        : "Quest:AthenaDaily";
     if (
       typeof entry !== "object" ||
       entry === null ||
       Array.isArray(entry) ||
       typeof entry.templateId !== "string" ||
-      !entry.templateId.startsWith("Quest:AthenaDaily") ||
+      (entry.type !== undefined &&
+        entry.type !== "AthenaDailyQuest" &&
+        entry.type !== "AthenaBattlePassQuest") ||
+      !entry.templateId
+        .toLowerCase()
+        .startsWith(expectedPrefix.toLowerCase()) ||
       !Array.isArray(entry.objectives) ||
       entry.objectives.length === 0 ||
       entry.objectives.some(
@@ -111,6 +128,7 @@ export const getDailyQuests = (season: number): DailyQuestDefinition[] => {
     seen.add(templateKey);
     return {
       templateId: entry.templateId,
+      type,
       objectives: [...entry.objectives],
       ...(Object.keys(targets).length > 0 ? { targets } : {}),
       ...(Object.keys(rewards).length > 0 ? { rewards } : {}),

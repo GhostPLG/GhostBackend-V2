@@ -38,6 +38,7 @@ const profiles = new ProfileRepository();
 const logProfileQuery = createConsecutiveLogFilter();
 const logProfileQueryTiming = createConsecutiveLogFilter();
 const logQuestReward = createConsecutiveLogFilter();
+const logQuestAdvance = createConsecutiveLogFilter();
 const logBattlePassReconcile = createConsecutiveLogFilter();
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -83,6 +84,44 @@ const loadOrSeedProfile = async (
     const saved = await profiles.save(toSave);
     if (!saved) throw new Error(`Failed to initialize ${profileId} profile`);
     profile = saved;
+  }
+
+  if (profileId === "common_core" || profileId === "profile0") {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const campaignAccessIds = Object.entries(profile.items)
+        .filter(([, item]) => item.templateId.toLowerCase() === "token:campaignaccess")
+        .map(([itemId]) => itemId);
+      if (campaignAccessIds.length === 0) break;
+
+      const withoutCampaignAccess = structuredClone(profile);
+      for (const itemId of campaignAccessIds) {
+        delete withoutCampaignAccess.items[itemId];
+      }
+      bumpRevision(withoutCampaignAccess);
+      const saved = await profiles.saveIfRevision(
+        withoutCampaignAccess,
+        profile.rvn
+      );
+      if (saved) {
+        profile = saved;
+        console.log(
+          `[stw] campaign access removed | account=${accountId} | profile=${profileId}`
+        );
+        break;
+      }
+
+      profile = await profiles.load(accountId, profileId);
+    }
+
+    if (
+      Object.values(profile.items).some(
+        (item) => item.templateId.toLowerCase() === "token:campaignaccess"
+      )
+    ) {
+      throw new Error(
+        `Failed to remove campaign access from ${profileId} profile for ${accountId}`
+      );
+    }
   }
 
   if (
@@ -148,7 +187,9 @@ const loadOrSeedProfile = async (
       seasonChanged || !adapter.supportsDailyQuests
         ? Object.entries(profile.items)
             .filter(([, item]) =>
-              /^Quest:AthenaDaily/i.test(item.templateId)
+              /^Quest:(?:AthenaDaily|athena_battlepass_)/i.test(
+                item.templateId
+              )
             )
             .map(([itemId]) => itemId)
         : [];
@@ -1336,6 +1377,14 @@ mcpRouter.post(
         return epicError(res, 403, errorCode, message, errorNumber);
       }
 
+      if (offer.type === "battle_pass" && ctx.adapter.supportsDailyQuests) {
+        const dailyQuestResult = ensureDailyQuests(result.athenaProfile);
+        if (dailyQuestResult.profileChanges.length > 0) {
+          result.athenaProfile = dailyQuestResult.changedProfile;
+          result.athenaChanges.push(...dailyQuestResult.profileChanges);
+        }
+      }
+
       let savedCurrencyProfile = currencyProfile;
       if (result.currencyProfileChanges.length > 0) {
         const saved = await profiles.saveIfRevision(
@@ -1454,7 +1503,23 @@ mcpRouter.post(
       if (!Array.isArray(updates) || updates.length > 200) {
         return res.status(400).json({ error: "Invalid quest advances" });
       }
+      const receivedStats = updates
+        .map((update) =>
+          isRecord(update) && typeof update.statName === "string"
+            ? update.statName.toLowerCase()
+            : null
+        )
+        .filter((statName): statName is string => statName !== null);
+      const statSummary = [...new Set(receivedStats)].sort().join(",");
+      logQuestAdvance(
+        `${req.params.accountId}:${command}:${statSummary}`,
+        `[quest] server advances received | account=${req.params.accountId}` +
+          ` | command=${command} | updates=${updates.length}` +
+          ` | stats=${statSummary || "none"}`
+      );
+
       const advances: Array<{ statName: string; count: number }> = [];
+      let ignoredUpdates = 0;
       for (const update of updates) {
         if (
           !isRecord(update) ||
@@ -1462,15 +1527,24 @@ mcpRouter.post(
           !/^[a-z0-9_]+$/i.test(update.statName) ||
           typeof update.count !== "number" ||
           !Number.isSafeInteger(update.count) ||
-          update.count <= 0 ||
+          update.count < 0 ||
           update.count > 0x7fffffff
         ) {
-          return res.status(400).json({ error: "Invalid quest advances" });
+          ignoredUpdates += 1;
+          continue;
         }
+        if (update.count === 0) continue;
         advances.push({
           statName: update.statName,
           count: update.count,
         });
+      }
+      if (ignoredUpdates > 0) {
+        logQuestAdvance(
+          `${req.params.accountId}:${command}:ignored:${ignoredUpdates}`,
+          `[quest] invalid server advances ignored | account=${req.params.accountId}` +
+            ` | command=${command} | count=${ignoredUpdates}`
+        );
       }
       let profile = ctx.profile;
       for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -1482,6 +1556,11 @@ mcpRouter.post(
           return res.status(422).json({ error: "Quest advances are invalid" });
         }
         if (result.profileChanges.length === 0) {
+          logQuestAdvance(
+            `${req.params.accountId}:${command}:unmatched:${statSummary}`,
+            `[quest] server advances matched no active objectives | account=${req.params.accountId}` +
+              ` | command=${command} | stats=${statSummary || "none"}`
+          );
           return res.json(deltaUpdate(profile, profile.rvn, []));
         }
 
@@ -1494,7 +1573,8 @@ mcpRouter.post(
         console.log(
           `[quest] server advances persisted | account=${req.params.accountId}` +
             ` | command=${command} | updates=${advances.length}` +
-            ` | changes=${result.profileChanges.length}`
+            ` | changes=${result.profileChanges.length}` +
+            ` | stats=${statSummary || "none"}`
         );
         return res.json(
           deltaUpdate(saved, profile.rvn, result.profileChanges)

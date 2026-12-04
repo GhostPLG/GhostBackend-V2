@@ -6,7 +6,10 @@ import {
   bumpRevision,
 } from "./Profile";
 import { v4 as uuid } from "uuid";
-import { getDailyQuests } from "../../infrastructure/catalog/DailyQuests";
+import {
+  getDailyQuests,
+  type DailyQuestDefinition,
+} from "../../infrastructure/catalog/DailyQuests";
 
 export interface McpCommandResult {
   changedItemId: string | null;
@@ -81,6 +84,15 @@ const REWARD_CLAIMS_ATTRIBUTE = "battle_pass_rewards_granted";
 const SEASONAL_XP_TEMPLATE = "AccountResource:athenaseasonalxp";
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+const REGULAR_DAILY_QUEST_PREFIX = "quest:athenadaily";
+const BATTLE_PASS_DAILY_QUEST_PREFIX = "quest:athena_battlepass_";
+const isDailyQuestTemplate = (templateId: string): boolean => {
+  const normalizedTemplateId = templateId.toLowerCase();
+  return (
+    normalizedTemplateId.startsWith(REGULAR_DAILY_QUEST_PREFIX) ||
+    normalizedTemplateId.startsWith(BATTLE_PASS_DAILY_QUEST_PREFIX)
+  );
+};
 const VARIANT_TOKEN_REWARDS: Record<
   string,
   { cosmeticTemplateId: string; channel: string; variant: string }
@@ -132,6 +144,7 @@ interface BattlePassGrantResult {
   commonCoreChanges: ProfileChange[];
   paidLoot: Array<Record<string, unknown>>;
   lootResult: Array<Record<string, unknown>>;
+  bookXpGained: number;
 }
 
 const setQuantityChange = (
@@ -346,6 +359,7 @@ const grantBattlePassRewards = (
   const commonCoreChanges: ProfileChange[] = [];
   const paidLoot: Array<Record<string, unknown>> = [];
   const lootResult: Array<Record<string, unknown>> = [];
+  let bookXpGained = 0;
   const attributes = athena.stats.attributes;
   const claims = Array.isArray(attributes[REWARD_CLAIMS_ATTRIBUTE])
     ? attributes[REWARD_CLAIMS_ATTRIBUTE].filter(
@@ -576,6 +590,7 @@ const grantBattlePassRewards = (
               quantity,
               athenaChanges
             );
+            bookXpGained += levelStars;
             grantBattlePassStars(athena, athenaChanges, table, levelStars);
             claims.push(xpClaimKey);
             claimed.add(xpClaimKey);
@@ -613,7 +628,13 @@ const grantBattlePassRewards = (
     });
   }
 
-  return { athenaChanges, commonCoreChanges, paidLoot, lootResult };
+  return {
+    athenaChanges,
+    commonCoreChanges,
+    paidLoot,
+    lootResult,
+    bookXpGained,
+  };
 };
 
 export const reconcileBattlePassRewards = (
@@ -638,6 +659,7 @@ export const reconcileBattlePassRewards = (
     commonCoreChanges: [],
     paidLoot: [],
     lootResult: [],
+    bookXpGained: 0,
   };
   for (let pass = 0; pass < table.paidRewards.length; pass += 1) {
     const rewards = grantBattlePassRewards(
@@ -651,6 +673,7 @@ export const reconcileBattlePassRewards = (
     result.commonCoreChanges.push(...rewards.commonCoreChanges);
     result.paidLoot.push(...rewards.paidLoot);
     result.lootResult.push(...rewards.lootResult);
+    result.bookXpGained += rewards.bookXpGained;
 
     const unlockedLevel = athena.stats.attributes.book_level;
     if (
@@ -666,6 +689,232 @@ export const reconcileBattlePassRewards = (
   }
 
   throw new Error("Battle Pass tier rewards did not stabilize");
+};
+
+export interface MatchXpAward {
+  rewardSource: number;
+  xp: number;
+}
+
+export interface MatchRewardResult {
+  levelsGained: number;
+  bookLevelsGained: number;
+  totalSeasonXpGained: number;
+  totalBookXpGained: number;
+  prePenaltySeasonXpGained: number;
+  xpMultipliers: Array<{ source: number; amount: number }>;
+  rewards: Array<{
+    rewardSource: number;
+    score: number;
+    seasonXp: number;
+    bookXp: number;
+    items?: Array<{
+      itemType: string;
+      itemGuid: string;
+      quantity: number;
+      itemProfile: string;
+    }>;
+  }>;
+}
+
+export interface MatchXpInput {
+  playlistId: number;
+  place: number;
+  kills: number;
+  secondsAlive: number;
+}
+
+export interface MatchXpApplication {
+  changedProfile: Profile;
+  profileChanges: ProfileChange[];
+  changedCurrencyProfile: Profile;
+  currencyProfileChanges: ProfileChange[];
+  rewardResult: MatchRewardResult;
+}
+
+const MATCH_PLACEMENTS: Record<number, readonly [number, number]> = {
+  2: [10, 25],
+  10: [5, 12],
+  9: [3, 6],
+};
+
+const MATCH_REWARD_SOURCE = {
+  minutesPlayed: 1,
+  teamKills: 3,
+  placement: 4,
+  firstWin: 6,
+} as const;
+
+const SEASON_2_VICTORY_UMBRELLAS = [
+  "AthenaGlider:solo_umbrella",
+  "AthenaGlider:umbrella_snowflake",
+];
+
+export const calculateMatchXpAwards = (
+  playlistId: number,
+  { place, kills, secondsAlive }: Omit<MatchXpInput, "playlistId">
+): MatchXpAward[] => {
+  if (
+    !Number.isSafeInteger(playlistId) ||
+    !Number.isSafeInteger(place) ||
+    place < 1 ||
+    !Number.isSafeInteger(kills) ||
+    kills < 0 ||
+    !Number.isSafeInteger(secondsAlive) ||
+    secondsAlive < 0
+  ) {
+    throw new Error("Invalid Battle Royale match XP input");
+  }
+
+  const [firstCut, secondCut] = MATCH_PLACEMENTS[playlistId] ?? [0, 0];
+  const placementXp =
+    place === 1 ? 300 : place <= firstCut ? 100 : place <= secondCut ? 50 : 0;
+  return [
+    {
+      rewardSource: MATCH_REWARD_SOURCE.minutesPlayed,
+      xp: Math.floor(secondsAlive / 60) * 5,
+    },
+    { rewardSource: MATCH_REWARD_SOURCE.teamKills, xp: kills * 50 },
+    { rewardSource: MATCH_REWARD_SOURCE.placement, xp: placementXp },
+  ].filter(({ xp }) => xp > 0);
+};
+
+export const applyMatchSeasonXp = (
+  athena: Profile,
+  currencyProfile: Profile,
+  table: BattlePassRewardTable,
+  season: number,
+  input: MatchXpInput
+): MatchXpApplication => {
+  if (
+    athena.profileId !== "athena" ||
+    !["profile0", "common_core"].includes(currencyProfile.profileId) ||
+    !Number.isSafeInteger(season) ||
+    season < 1
+  ) {
+    throw new Error("Invalid profiles for Battle Royale match rewards");
+  }
+
+  const awards = calculateMatchXpAwards(input.playlistId, input);
+  const baseSeasonXp = awards.reduce((total, award) => total + award.xp, 0);
+  const rawBoost = athena.stats.attributes.season_match_boost ?? 0;
+  if (
+    typeof rawBoost !== "number" ||
+    !Number.isSafeInteger(rawBoost) ||
+    rawBoost < 0
+  ) {
+    throw new Error("Invalid Battle Pass match XP boost");
+  }
+  const seasonXp = Math.floor(baseSeasonXp * (1 + rawBoost / 100));
+  if (!Number.isSafeInteger(seasonXp)) {
+    throw new Error("Battle Royale match XP exceeds the safe integer range");
+  }
+
+  const changedProfile = structuredClone(athena);
+  const changedCurrencyProfile = structuredClone(currencyProfile);
+  const profileChanges: ProfileChange[] = [];
+  const currencyProfileChanges: ProfileChange[] = [];
+  const beforeLevel = changedProfile.stats.attributes.level ?? 1;
+  const beforeBookLevel = changedProfile.stats.attributes.book_level ?? 1;
+  let bookXpGained = 0;
+
+  if (seasonXp > 0) {
+    bookXpGained = grantSeasonXpToProfile(
+      changedProfile,
+      table,
+      season,
+      seasonXp,
+      profileChanges
+    );
+    grantBattlePassStars(changedProfile, profileChanges, table, bookXpGained);
+  }
+
+  const tierRewards = reconcileBattlePassRewards(
+    changedProfile,
+    changedCurrencyProfile,
+    table,
+    season
+  );
+  profileChanges.push(...tierRewards.athenaChanges);
+  currencyProfileChanges.push(...tierRewards.commonCoreChanges);
+  bookXpGained += tierRewards.bookXpGained;
+
+  const victoryLoot: NonNullable<
+    MatchRewardResult["rewards"][number]["items"]
+  > = [];
+  if (input.place === 1 && Object.hasOwn(MATCH_PLACEMENTS, input.playlistId)) {
+    for (const templateId of SEASON_2_VICTORY_UMBRELLAS) {
+      const alreadyOwned = Object.values(changedProfile.items).some(
+        (item) => item.templateId.toLowerCase() === templateId.toLowerCase()
+      );
+      if (alreadyOwned) continue;
+
+      const itemId = uuid().replace(/-/g, "");
+      const item = {
+        templateId,
+        attributes: {
+          max_level_bonus: 0,
+          level: 1,
+          item_seen: false,
+          xp: 0,
+          variants: [],
+          favorite: false,
+        },
+        quantity: 1,
+      };
+      changedProfile.items[itemId] = item;
+      profileChanges.push({ changeType: "itemAdded", itemId, item });
+      victoryLoot.push({
+        itemType: templateId,
+        itemGuid: itemId,
+        quantity: 1,
+        itemProfile: "athena",
+      });
+    }
+  }
+
+  const rewards: MatchRewardResult["rewards"] = awards.map(
+    ({ rewardSource, xp }) => ({
+      rewardSource,
+      score: xp,
+      seasonXp: xp,
+      bookXp: 0,
+    })
+  );
+  if (victoryLoot.length > 0) {
+    rewards.unshift({
+      rewardSource: MATCH_REWARD_SOURCE.firstWin,
+      score: 0,
+      seasonXp: 0,
+      bookXp: 0,
+      items: victoryLoot,
+    });
+  }
+
+  return {
+    changedProfile,
+    profileChanges,
+    changedCurrencyProfile,
+    currencyProfileChanges,
+    rewardResult: {
+      levelsGained: Math.max(
+        0,
+        Number(changedProfile.stats.attributes.level ?? 1) -
+          Number(beforeLevel)
+      ),
+      bookLevelsGained: Math.max(
+        0,
+        Number(changedProfile.stats.attributes.book_level ?? 1) -
+          Number(beforeBookLevel)
+      ),
+      totalSeasonXpGained: seasonXp,
+      totalBookXpGained: bookXpGained,
+      prePenaltySeasonXpGained: seasonXp,
+      xpMultipliers:
+        rawBoost > 0 ? [{ source: 1, amount: rawBoost }] : [],
+      rewards,
+    },
+  };
 };
 
 /** Nome do slot que o cliente envia → chave real em locker_slots_data.slots */
@@ -1180,8 +1429,19 @@ export const ensureDailyQuests = (
       ? questManager.dailyLoginInterval.slice(0, 10)
       : "";
   const dailyQuestDefinitions = getDailyQuestDefinitionsForProfile(profile);
+  const regularDailyQuestDefinitions = dailyQuestDefinitions.filter(
+    (quest) => quest.type === "AthenaDailyQuest"
+  );
+  const battlePassDailyQuestDefinitions = dailyQuestDefinitions.filter(
+    (quest) => quest.type === "AthenaBattlePassQuest"
+  );
   const supportedTemplates = new Set(
     dailyQuestDefinitions.map((quest) => quest.templateId.toLowerCase())
+  );
+  const battlePassTemplates = new Set(
+    battlePassDailyQuestDefinitions.map((quest) =>
+      quest.templateId.toLowerCase()
+    )
   );
   const definitionsByTemplate = new Map(
     dailyQuestDefinitions.map((quest) => [
@@ -1189,9 +1449,13 @@ export const ensureDailyQuests = (
       quest,
     ])
   );
-  const dailyQuestItems = Object.entries(updated.items).filter(([, item]) =>
-    item.templateId.toLowerCase().startsWith("quest:athenadaily")
-  );
+  const dailyQuestItems = Object.entries(updated.items).filter(([, item]) => {
+    const templateId = item.templateId.toLowerCase();
+    return (
+      templateId.startsWith(REGULAR_DAILY_QUEST_PREFIX) ||
+      battlePassTemplates.has(templateId)
+    );
+  });
   const profileChanges: ProfileChange[] = [];
 
   for (const [itemId, item] of dailyQuestItems) {
@@ -1203,9 +1467,19 @@ export const ensureDailyQuests = (
 
   if (lastLoginDay !== today) {
     for (const [itemId, item] of dailyQuestItems) {
-      if (!supportedTemplates.has(item.templateId.toLowerCase())) continue;
-      delete updated.items[itemId];
-      profileChanges.push({ changeType: "itemRemoved", itemId });
+      const templateId = item.templateId.toLowerCase();
+      if (regularDailyQuestDefinitions.some(
+        (quest) => quest.templateId.toLowerCase() === templateId
+      )) {
+        delete updated.items[itemId];
+        profileChanges.push({ changeType: "itemRemoved", itemId });
+      } else if (
+        battlePassTemplates.has(templateId) &&
+        item.attributes.quest_state === "Claimed"
+      ) {
+        delete updated.items[itemId];
+        profileChanges.push({ changeType: "itemRemoved", itemId });
+      }
     }
   } else {
     for (const [itemId, item] of dailyQuestItems) {
@@ -1263,14 +1537,59 @@ export const ensureDailyQuests = (
     }
   }
 
-  const activeDailyQuests = Object.values(updated.items).filter((item) =>
-    supportedTemplates.has(item.templateId.toLowerCase())
+  const ownsBattlePass =
+    attributes.book_purchased === true &&
+    battlePassDailyQuestDefinitions.length > 0;
+  for (const [itemId, item] of Object.entries(updated.items)) {
+    if (
+      !ownsBattlePass &&
+      battlePassTemplates.has(item.templateId.toLowerCase())
+    ) {
+      delete updated.items[itemId];
+      profileChanges.push({ changeType: "itemRemoved", itemId });
+    }
+  }
+
+  const activeRegularDailyQuests = Object.values(updated.items).filter(
+    (item) =>
+      regularDailyQuestDefinitions.some(
+        (quest) =>
+          quest.templateId.toLowerCase() === item.templateId.toLowerCase()
+      )
   );
-  const existingTemplates = new Set(
-    activeDailyQuests.map((item) => item.templateId.toLowerCase())
+  if (activeRegularDailyQuests.length > 3) {
+    const excessQuests = Object.entries(updated.items)
+      .filter(([, item]) =>
+        regularDailyQuestDefinitions.some(
+          (quest) =>
+            quest.templateId.toLowerCase() === item.templateId.toLowerCase()
+        )
+      )
+      .sort(([, left], [, right]) =>
+        String(right.attributes.creation_time ?? "").localeCompare(
+          String(left.attributes.creation_time ?? "")
+        )
+      )
+      .slice(0, activeRegularDailyQuests.length - 3);
+    for (const [itemId] of excessQuests) {
+      delete updated.items[itemId];
+      profileChanges.push({ changeType: "itemRemoved", itemId });
+    }
+  }
+
+  const activeRegularTemplates = new Set(
+    Object.values(updated.items)
+      .filter((item) =>
+        regularDailyQuestDefinitions.some(
+          (quest) =>
+            quest.templateId.toLowerCase() === item.templateId.toLowerCase()
+        )
+      )
+      .map((item) => item.templateId.toLowerCase())
   );
-  const candidates = dailyQuestDefinitions
-    .filter((quest) => !existingTemplates.has(quest.templateId.toLowerCase()));
+  const candidates = regularDailyQuestDefinitions.filter(
+    (quest) => !activeRegularTemplates.has(quest.templateId.toLowerCase())
+  );
   for (let index = candidates.length - 1; index > 0; index -= 1) {
     const otherIndex = randomInt(index + 1);
     [candidates[index], candidates[otherIndex]] = [
@@ -1279,8 +1598,7 @@ export const ensureDailyQuests = (
     ];
   }
 
-  const questsToCreate = Math.max(0, 3 - activeDailyQuests.length);
-  for (const quest of candidates.slice(0, questsToCreate)) {
+  const addQuest = (quest: DailyQuestDefinition): void => {
     const itemId = uuid().replace(/-/g, "");
     const createdAt = now.toISOString();
     const item = {
@@ -1304,6 +1622,22 @@ export const ensureDailyQuests = (
     };
     updated.items[itemId] = item;
     profileChanges.push({ changeType: "itemAdded", itemId, item });
+  };
+
+  const questsToCreate = Math.max(0, 3 - activeRegularTemplates.size);
+  for (const quest of candidates.slice(0, questsToCreate)) {
+    addQuest(quest);
+  }
+
+  const hasBattlePassDailyQuest = Object.values(updated.items).some((item) =>
+    battlePassTemplates.has(item.templateId.toLowerCase())
+  );
+  if (ownsBattlePass && !hasBattlePassDailyQuest) {
+    const quest =
+      battlePassDailyQuestDefinitions[
+        randomInt(battlePassDailyQuestDefinitions.length)
+      ];
+    addQuest(quest);
   }
 
   const nextQuestManager = {
@@ -1371,7 +1705,7 @@ export const updateDailyQuestProgress = (
     profile.profileId !== "athena" ||
     !questId ||
     !quest ||
-    !quest.templateId.toLowerCase().startsWith("quest:athenadaily") ||
+    !isDailyQuestTemplate(quest.templateId) ||
     (quest.attributes.quest_state !== "Active" &&
       quest.attributes.quest_state !== "Completed") ||
     !Number.isSafeInteger(progress) ||
@@ -1467,7 +1801,7 @@ export const updateDailyQuestProgress = (
 };
 
 export interface DailyQuestMatchResult {
-  matchId: string;
+  matchId?: string;
   mode: "solo" | "duo" | "squad" | "other";
   place: number;
   kills: number;
@@ -1479,7 +1813,8 @@ export const updateDailyQuestsFromMatchResult = (
 ): McpCommandResult | null => {
   if (
     profile.profileId !== "athena" ||
-    !/^[a-z0-9_-]{1,128}$/i.test(result.matchId) ||
+    (result.matchId !== undefined &&
+      !/^[a-z0-9_-]{1,128}$/i.test(result.matchId)) ||
     !Number.isSafeInteger(result.place) ||
     result.place < 1 ||
     !Number.isSafeInteger(result.kills) ||
@@ -1489,28 +1824,35 @@ export const updateDailyQuestsFromMatchResult = (
   }
 
   const attributes = profile.stats.attributes;
-  const questManager = attributes.quest_manager;
-  if (!isRecord(questManager)) return null;
-  const processedMatchIds = Array.isArray(questManager.recentMatchResultIds)
+  const questManager = isRecord(attributes.quest_manager)
+    ? attributes.quest_manager
+    : undefined;
+  if (result.matchId !== undefined && !questManager) return null;
+  const processedMatchIds = Array.isArray(questManager?.recentMatchResultIds)
     ? questManager.recentMatchResultIds.filter(
         (matchId): matchId is string => typeof matchId === "string"
       )
     : [];
-  if (processedMatchIds.includes(result.matchId)) {
+  if (result.matchId && processedMatchIds.includes(result.matchId)) {
     return { changedItemId: null, changedProfile: profile, profileChanges: [] };
   }
 
   const getProgressDelta = (objective: string): number => {
     switch (objective) {
       case "daily_athena_play_matches_v3":
+      case "athena_battlepass_play_matches":
         return 1;
       case "daily_athena_solo_top50":
+      case "athena_battlepass_solo_top50":
         return result.mode === "solo" && result.place <= 50 ? 1 : 0;
       case "daily_athena_solo_top25_v2":
+      case "athena_battlepass_solo_top25":
         return result.mode === "solo" && result.place <= 25 ? 1 : 0;
       case "daily_athena_squad_top12":
+      case "athena_battlepass_squad_top12":
         return result.mode === "squad" && result.place <= 12 ? 1 : 0;
       case "daily_athena_squad_top6_v2":
+      case "athena_battlepass_squad_top6":
         return result.mode === "squad" && result.place <= 6 ? 1 : 0;
       case "athena_daily_kill_players_v2":
         return result.kills;
@@ -1531,7 +1873,7 @@ export const updateDailyQuestsFromMatchResult = (
   );
   for (const [questId, quest] of Object.entries(updated.items)) {
     if (
-      !quest.templateId.toLowerCase().startsWith("quest:athenadaily") ||
+      !isDailyQuestTemplate(quest.templateId) ||
       quest.attributes.quest_state !== "Active"
     ) {
       continue;
@@ -1590,19 +1932,24 @@ export const updateDailyQuestsFromMatchResult = (
     }
   }
 
-  const nextProcessedMatchIds = [...processedMatchIds, result.matchId].slice(
-    -500
-  );
-  const nextQuestManager = {
-    ...questManager,
-    recentMatchResultIds: nextProcessedMatchIds,
-  };
-  updated.stats.attributes.quest_manager = nextQuestManager;
-  profileChanges.push({
-    changeType: "statModified",
-    name: "quest_manager",
-    value: nextQuestManager,
-  });
+  if (result.matchId && questManager) {
+    const nextProcessedMatchIds = [...processedMatchIds, result.matchId].slice(
+      -500
+    );
+    const nextQuestManager = {
+      ...questManager,
+      recentMatchResultIds: nextProcessedMatchIds,
+    };
+    updated.stats.attributes.quest_manager = nextQuestManager;
+    profileChanges.push({
+      changeType: "statModified",
+      name: "quest_manager",
+      value: nextQuestManager,
+    });
+  }
+  if (profileChanges.length === 0) {
+    return { changedItemId: null, changedProfile: profile, profileChanges: [] };
+  }
   bumpRevision(updated);
   return {
     changedItemId: firstChangedItemId,
@@ -1617,6 +1964,11 @@ const matchResultObjectives = new Set([
   "daily_athena_solo_top25_v2",
   "daily_athena_squad_top12",
   "daily_athena_squad_top6_v2",
+  "athena_battlepass_play_matches",
+  "athena_battlepass_solo_top50",
+  "athena_battlepass_solo_top25",
+  "athena_battlepass_squad_top12",
+  "athena_battlepass_squad_top6",
   "athena_daily_kill_players_v2",
 ]);
 
@@ -1946,9 +2298,14 @@ export const rerollDailyQuest = (
       )
       .map(([, item]) => item.templateId.toLowerCase())
   );
+  const definition = getDailyQuestDefinitionsForProfile(profile).find(
+    (candidate) =>
+      candidate.templateId.toLowerCase() === quest.templateId.toLowerCase()
+  );
   const replacements = getDailyQuestDefinitionsForProfile(profile)
     .filter(
       (candidate) =>
+        candidate.type === definition?.type &&
         candidate.templateId.toLowerCase() !== quest.templateId.toLowerCase() &&
         !otherDailyTemplates.has(candidate.templateId.toLowerCase())
     )

@@ -14,7 +14,7 @@ import { attachWebSocket } from "../transport/ws";
 import { gameRouter } from "../transport/http/routes/game";
 import { cloudstorageRouter } from "../transport/http/routes/cloudstorage";
 import { gameServerRouter } from "../transport/http/routes/gameServer";
-import { PROFILE_IDS } from "../infrastructure/catalog/fortnite-6.31";
+import { PROFILE_IDS } from "../infrastructure/catalog/fortnite";
 import { profileLoader } from "../infrastructure/catalog/ProfileLoader";
 import { createConsecutiveLogFilter } from "../infrastructure/logging/consecutiveLogFilter";
 

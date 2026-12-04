@@ -200,8 +200,10 @@ gameServerRouter.post(
       const body = req.body;
       if (
         !isRecord(body) ||
-        typeof body.matchId !== "string" ||
-        !/^[a-z0-9_-]{1,128}$/i.test(body.matchId) ||
+        (body.matchId !== undefined &&
+          body.matchId !== null &&
+          (typeof body.matchId !== "string" ||
+            !/^[a-z0-9_-]{1,128}$/i.test(body.matchId))) ||
         !Array.isArray(body.results) ||
         body.results.length > 100
       ) {
@@ -220,7 +222,12 @@ gameServerRouter.post(
           !isSafeCount(rawResult.place, 1000) ||
           rawResult.place < 1 ||
           !isSafeCount(rawResult.kills, 1000) ||
-          !isSafeCount(rawResult.secondsAlive, 24 * 60 * 60)
+          (rawResult.secondsAlive !== undefined &&
+            rawResult.secondsAlive !== null &&
+            !isSafeCount(rawResult.secondsAlive, 24 * 60 * 60)) ||
+          (rawResult.playersOutlived !== undefined &&
+            rawResult.playersOutlived !== null &&
+            !isSafeCount(rawResult.playersOutlived, 0x7fffffff))
         ) {
           return res.status(400).json({ error: "Invalid player match result" });
         }
@@ -231,7 +238,9 @@ gameServerRouter.post(
         parsedResults.push({
           accountId: rawResult.accountId,
           result: {
-            matchId: body.matchId,
+            ...(typeof body.matchId === "string"
+              ? { matchId: body.matchId }
+              : {}),
             mode,
             place: rawResult.place,
             kills: rawResult.kills,
@@ -275,6 +284,12 @@ gameServerRouter.post(
             ...initialized.profileChanges,
             ...progress.profileChanges,
           ];
+          console.log(
+            `[quest] match result received | account=${accountId}` +
+              ` | matchId=${result.matchId ?? "missing"} | mode=${result.mode}` +
+              ` | place=${result.place} | kills=${result.kills}` +
+              ` | changes=${progress.profileChanges.length}`
+          );
           if (profileChanges.length === 0) {
             savedResults.push(noMatchRewards(accountId));
             savedResult = true;
@@ -328,7 +343,9 @@ gameServerRouter.post(
         typeof questIdOrTemplateId !== "string" ||
         !(
           /^[a-f0-9]{32}$/i.test(questIdOrTemplateId) ||
-          /^Quest:AthenaDaily[A-Za-z0-9_]*$/i.test(questIdOrTemplateId)
+          /^Quest:(?:AthenaDaily|athena_battlepass_)[A-Za-z0-9_]*$/i.test(
+            questIdOrTemplateId
+          )
         ) ||
         typeof objective !== "string" ||
         typeof progress !== "number" ||

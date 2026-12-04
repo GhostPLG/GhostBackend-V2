@@ -7,6 +7,7 @@ import {
   getLastContext,
 } from "../http/routes/matchmaking";
 import { env } from "../../bootstrap/env";
+import { handleXmppConnection } from "./xmpp";
 
 /** Extrai query params de um req.url possivelmente malformado como "//" */
 const parseQuery = (rawUrl?: string): URLSearchParams => {
@@ -108,25 +109,35 @@ export const attachWebSocket = (server: http.Server): void => {
   });
 
   wss.on("connection", (ws: WebSocket, req) => {
-    activeConnections.add(ws);
-    
     const protocol = req.headers["sec-websocket-protocol"];
     console.log("[ws] conexão | protocol:", protocol, "| url:", req.url);
 
+    // Token JWT (se presente) resolve a identidade antes de decidir o handler,
+    // porque o XMPP também precisa do accountId para o jid.
+    const params = parseQuery(req.url);
+    const token = extractTokenFromRequest(req, params);
+    const wsAuth = token ? validateWebSocketToken(token) : null;
+    if (wsAuth) {
+      console.log(`[ws] token válido para account: ${wsAuth.accountId}`);
+      (req as any).wsAuth = wsAuth;
+    } else if (token) {
+      console.log("[ws] token presente porém inválido — usando fallback");
+    }
+
     if (protocol === "xmpp") {
-      console.log("[ws] XMPP solicitado — não implementado");
-      ws.close(1000, "xmpp not implemented");
-      activeConnections.delete(ws);
+      // Stub XMPP para presença/party. Fechar a conexão faz o cliente 6.31
+      // disparar ForceLogout ao sair da partida ("unexpectedly disconnected").
+      handleXmppConnection(ws, wsAuth?.accountId);
+      activeConnections.delete(ws); // o xmpp mantém o próprio registro
       return;
     }
 
-    const params = parseQuery(req.url);
-    
+    activeConnections.add(ws);
+
     let accountId: string | undefined;
     let playlist = "playlist_defaultsolo";
     let region = "NAE";
     
-    const wsAuth = (req as any).wsAuth;
     if (wsAuth) {
       accountId = wsAuth.accountId;
       console.log(`[ws] autenticado via JWT: ${accountId}`);
