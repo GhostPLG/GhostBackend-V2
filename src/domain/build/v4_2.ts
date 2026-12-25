@@ -7,7 +7,9 @@ import type { BuildAdapter } from "./adapter";
  *  - build/CL: CoreV2 e Core-Backend (tabela de versões: 4.2 = Release-4.2 CL-4072250).
  *  - lobbyEvent: Core-Backend src/events/season4flags.js — "EventFlag.LobbySeason4"
  *    (Frontend_Lobby_Season4), válido para a faixa de builds que inclui a 4.2.
- *  - seasonBegin: 01/05/2018 (início da Season 4).
+ *  - seasonBegin: 01/05/2018 (início da Season 4); fim 12/07/2018.
+ *  - Battle Pass: LawinServer responses/Athena/BattlePass/Season4.json
+ *    (offerIds, paidRewards e freeRewards) + Config/battlepass_season4.json.
  */
 export const v4Adapter: BuildAdapter = {
   build: 402,
@@ -19,9 +21,7 @@ export const v4Adapter: BuildAdapter = {
   lobbyEvent: "EventFlag.LobbySeason4",
   backgroundStage: "Frontend_Lobby_Season4",
   supportsItemShop: true,
-  // Ainda sem a tabela do Battle Pass da season 4 (offerIds, XP por nível,
-  // recompensas). Desligado até os dados virem das referências.
-  supportsBattlePass: false,
+  supportsBattlePass: true,
   // Sem as definições das daily quests da season 4 (Config/daily_quests_season4.json).
   supportsDailyQuests: false,
   supportsDailyQuestReroll: false,
