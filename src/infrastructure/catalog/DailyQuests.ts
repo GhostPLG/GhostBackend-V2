@@ -11,6 +11,7 @@ export interface DailyQuestDefinition {
 
 const configFiles = new Map<number, string>([
   [2, "daily_quests_season2.json"],
+  [4, "daily_quests_season4.json"],
   [6, "daily_quests_season6.json"],
 ]);
 
