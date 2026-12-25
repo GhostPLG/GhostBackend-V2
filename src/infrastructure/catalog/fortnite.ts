@@ -28,7 +28,7 @@ export const isProfileId = (value: string): value is ProfileId =>
 export const seedProfile = (
   accountId: string,
   profileId: ProfileId,
-  season = 2
+  season = 4
 ): Profile => {
   const profile = profileLoader.instantiate(profileId, accountId);
   if (profileId === "athena") {
