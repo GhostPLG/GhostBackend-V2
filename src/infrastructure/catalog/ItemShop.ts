@@ -111,8 +111,70 @@ const battlePassOffers: BattlePassCatalogOffer[] = [
   },
 ];
 
+/**
+ * Ofertas de Battle Pass da Season 4. Preços e formato vindos das referências
+ * (Core-Backend src/battlepass/season2.js): passe 950 (regular 1800), bundle
+ * 2800 com 25 tiers (bundleTiers), tier avulso 150.
+ * Os offerIds vêm de Config/battlepass_season4.json (LawinServer
+ * responses/Athena/BattlePass/Season4.json).
+ */
+const getSeason4BattlePassOffers = (season: number): BattlePassCatalogOffer[] => {
+  const rewards = getBattlePassRewardTable(season);
+  const offers: BattlePassCatalogOffer[] = [];
+
+  if (rewards.battleBundleOfferId) {
+    offers.push({
+      type: "battle_pass",
+      offerId: rewards.battleBundleOfferId,
+      devName: `BR.Season${season}.BattleBundle.01`,
+      title: "Battle Bundle",
+      shortDescription: "Battle pass + 25 tiers!",
+      description: "Get the Battle Pass plus 25 tiers and unlock rewards faster.",
+      price: 2800,
+      season,
+      grantLevels: 25,
+      regularPrice: 2800,
+      sortPriority: 0,
+      displayAssetPath: "",
+    });
+  }
+
+  offers.push(
+    {
+      type: "battle_pass",
+      offerId: rewards.battlePassOfferId,
+      devName: `BR.Season${season}.BattlePass.01`,
+      title: "Battle Pass",
+      shortDescription: `Season ${season}`,
+      description: `Unlock the Season ${season} Battle Pass and earn rewards by playing.`,
+      price: 950,
+      season,
+      grantLevels: 0,
+      regularPrice: 1800,
+      sortPriority: 1,
+      displayAssetPath: "",
+    },
+    {
+      type: "battle_pass_tier",
+      offerId: rewards.tierOfferId,
+      devName: `BR.Season${season}.SingleTier.01`,
+      title: "Battle Pass Level",
+      shortDescription: "Get great rewards now!",
+      description: "Get great rewards now!",
+      price: 150,
+      season,
+      regularPrice: 150,
+      sortPriority: 2,
+      displayAssetPath: "",
+    }
+  );
+
+  return offers;
+};
+
 const getBattlePassOffers = (season: number): BattlePassCatalogOffer[] => {
   if (season === 6) return battlePassOffers;
+  if (season === 4) return getSeason4BattlePassOffers(season);
   if (season !== 2) return [];
 
   const rewards = getBattlePassRewardTable(season);
@@ -231,6 +293,7 @@ export const findCatalogOffer = (
 ): PurchasableCatalogOffer | undefined =>
   getCatalogOffers().find((offer) => offer.offerId === offerId) ??
   battlePassOffers.find((offer) => offer.offerId === offerId) ??
+  getBattlePassOffers(4).find((offer) => offer.offerId === offerId) ??
   getBattlePassOffers(2).find((offer) => offer.offerId === offerId);
 
 const getBattlePassCatalogEntries = (offers: BattlePassCatalogOffer[]) =>
@@ -276,12 +339,13 @@ const getBattlePassCatalogEntries = (offers: BattlePassCatalogOffer[]) =>
     itemGrants: [],
   }));
 
-export const getItemShopCatalog = (season = 6) => {
+export const getItemShopCatalog = (season = 4) => {
   const { end } = getStorefrontTimeWindow();
   const offers = getCatalogOffers();
   const dailyOffers = offers.filter((offer) => offer.section === "Daily");
   const featuredOffers = offers.filter((offer) => offer.section === "Featured");
   const battlePassCatalogOffers = getBattlePassOffers(season);
+
   const toCatalogEntry = (offer: CatalogOffer) => {
     const tileSize = offer.section === "Featured" ? "Normal" : "Small";
 
