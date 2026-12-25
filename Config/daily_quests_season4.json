@@ -19,8 +19,8 @@
   },
   {
     "templateId": "Quest:AthenaDaily_Solo_Top50",
-    "objectives": ["daily_athena_solo_top50"],
-    "targets": { "daily_athena_solo_top50": 5 },
+    "objectives": ["daily_athena_solo_top50", "daily_athena_solo_top50_v2"],
+    "targets": { "daily_athena_solo_top50": 5, "daily_athena_solo_top50_v2": 5 },
     "rewards": {
       "AccountResource:athenaseasonalxp": 500,
       "AccountResource:athenaseasonalbp": 5
@@ -28,8 +28,8 @@
   },
   {
     "templateId": "Quest:AthenaDaily_Squad_Top12",
-    "objectives": ["daily_athena_squad_top12"],
-    "targets": { "daily_athena_squad_top12": 5 },
+    "objectives": ["daily_athena_squad_top12", "daily_athena_squad_top12_v2"],
+    "targets": { "daily_athena_squad_top12": 5, "daily_athena_squad_top12_v2": 5 },
     "rewards": {
       "AccountResource:athenaseasonalxp": 500,
       "AccountResource:athenaseasonalbp": 5
