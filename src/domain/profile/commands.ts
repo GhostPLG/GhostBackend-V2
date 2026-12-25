@@ -344,8 +344,10 @@ const grantSeasonXpToProfile = (
   setStatChange(changes, "accountLevel", accountLevel);
   const levelsGained = level - currentLevel;
   const fifthLevelsGained =
-    Math.floor(level / 5) - Math.floor(currentLevel / 5);
-  return levelsGained + fifthLevelsGained * 4;
+    Math.floor((level + 5) / 10) - Math.floor((currentLevel + 5) / 10);
+  const tenthLevelsGained =
+    Math.floor(level / 10) - Math.floor(currentLevel / 10);
+  return levelsGained * 2 + fifthLevelsGained * 3 + tenthLevelsGained * 8;
 };
 
 const grantBattlePassRewards = (
