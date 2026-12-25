@@ -1490,6 +1490,19 @@ export const ensureDailyQuests = (
       );
       if (!definition) continue;
 
+      for (const objective of definition.objectives) {
+        const attr = `completion_${objective}`;
+        if (item.attributes[attr] === undefined) {
+          item.attributes[attr] = 0;
+          profileChanges.push({
+            changeType: "itemAttrChanged",
+            itemId,
+            attributeName: attr,
+            attributeValue: 0,
+          });
+        }
+      }
+
       const objectives = definition.objectives.map((objective) => ({
         target: definition.targets?.[objective],
         progress: item.attributes[`completion_${objective}`],
@@ -1732,16 +1745,15 @@ export const updateDailyQuestProgress = (
   );
   const progressAttribute = `completion_${objective}`;
   if (
-    !definition?.objectives.includes(objective) ||
-    !Object.prototype.hasOwnProperty.call(
-      quest.attributes,
-      progressAttribute
-    )
+    !definition?.objectives.includes(objective)
   ) {
     return null;
   }
 
-  const currentProgress = quest.attributes[progressAttribute];
+  const currentProgress =
+    quest.attributes[progressAttribute] === undefined
+      ? 0
+      : quest.attributes[progressAttribute];
   if (
     typeof currentProgress !== "number" ||
     !Number.isSafeInteger(currentProgress) ||
