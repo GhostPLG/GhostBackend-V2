@@ -1,4 +1,5 @@
 import { v1Adapter } from "./v1_11";
+import { v4Adapter } from "./v4_2";
 import { v6Adapter } from "./v6";
 
 /**
@@ -36,5 +37,6 @@ export const resolveAdapter = (userAgent: string | undefined): BuildAdapter => {
   const build = parseBuildFromUserAgent(userAgent);
   if (build === 631) return v6Adapter;
   if (build === 111) return v1Adapter;
-  return v1Adapter;
+  if (build === 402) return v4Adapter;
+  return v4Adapter;
 };
