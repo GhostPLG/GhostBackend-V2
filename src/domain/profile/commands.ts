@@ -2559,7 +2559,7 @@ export const purchaseCatalogOffer = (
 
     const giftBoxId = uuid().replace(/-/g, "");
     const giftBox = {
-      templateId: "Giftbox:GB_BattlePassPurchased",
+      templateId: "Giftbox:GB_BattlePass",
       attributes: {
         max_level_bonus: 0,
         fromAccountId: "",
