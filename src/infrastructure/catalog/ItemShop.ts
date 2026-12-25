@@ -117,6 +117,7 @@ const battlePassOffers: BattlePassCatalogOffer[] = [
  * 2800 com 25 tiers (bundleTiers), tier avulso 150.
  * Os offerIds vêm de Config/battlepass_season4.json (LawinServer
  * responses/Athena/BattlePass/Season4.json).
+ * displayAssetPath segue o padrão das seasons 2 e 6 (DA_BR_Season<N>_BattlePass).
  */
 const getSeason4BattlePassOffers = (season: number): BattlePassCatalogOffer[] => {
   const rewards = getBattlePassRewardTable(season);
@@ -135,7 +136,7 @@ const getSeason4BattlePassOffers = (season: number): BattlePassCatalogOffer[] =>
       grantLevels: 25,
       regularPrice: 2800,
       sortPriority: 0,
-      displayAssetPath: "",
+      displayAssetPath: `/Game/Catalog/DisplayAssets/DA_BR_Season${season}_BattlePassWithLevels.DA_BR_Season${season}_BattlePassWithLevels`,
     });
   }
 
@@ -152,7 +153,7 @@ const getSeason4BattlePassOffers = (season: number): BattlePassCatalogOffer[] =>
       grantLevels: 0,
       regularPrice: 1800,
       sortPriority: 1,
-      displayAssetPath: "",
+      displayAssetPath: `/Game/Catalog/DisplayAssets/DA_BR_Season${season}_BattlePass.DA_BR_Season${season}_BattlePass`,
     },
     {
       type: "battle_pass_tier",
@@ -345,6 +346,7 @@ export const getItemShopCatalog = (season = 4) => {
   const dailyOffers = offers.filter((offer) => offer.section === "Daily");
   const featuredOffers = offers.filter((offer) => offer.section === "Featured");
   const battlePassCatalogOffers = getBattlePassOffers(season);
+  const battlePassEntries = getBattlePassCatalogEntries(battlePassCatalogOffers);
 
   const toCatalogEntry = (offer: CatalogOffer) => {
     const tileSize = offer.section === "Featured" ? "Normal" : "Small";
@@ -409,12 +411,14 @@ export const getItemShopCatalog = (season = 4) => {
         catalogEntries: featuredOffers.map(toCatalogEntry),
       },
       {
+        // A tela da loja da season / Buy Battle Pass do cliente lê esta storefront
+        // (Core-Backend src/store/seasonshop.js: StorefrontNames ["BRSeasonStorefront"]).
         name: "BRSeasonStorefront",
-        catalogEntries: [],
+        catalogEntries: battlePassEntries,
       },
       {
         name: `BRSeason${season}`,
-        catalogEntries: getBattlePassCatalogEntries(battlePassCatalogOffers),
+        catalogEntries: battlePassEntries,
       },
     ],
   };
