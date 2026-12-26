@@ -988,7 +988,7 @@ mcpRouter.post(
                 type: "questClaim",
                 primary: true,
                 questId: result.questTemplateId,
-                lootResult: { items: [] },
+                loot: { items: [] },
               },
             ],
           });
@@ -1042,7 +1042,7 @@ mcpRouter.post(
             type: "questClaim",
             primary: true,
             questId: result.questTemplateId,
-            lootResult: { items: result.lootItems },
+            loot: { items: result.lootItems },
           },
         ];
         return res.json({

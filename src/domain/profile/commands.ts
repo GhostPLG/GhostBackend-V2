@@ -1552,9 +1552,8 @@ export const ensureDailyQuests = (
     }
   }
 
-  const ownsBattlePass =
-    attributes.book_purchased === true &&
-    battlePassDailyQuestDefinitions.length > 0;
+  // missoes extras do battle pass nao sao mais concedidas
+  const ownsBattlePass = false;
   for (const [itemId, item] of Object.entries(updated.items)) {
     if (
       !ownsBattlePass &&
