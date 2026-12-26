@@ -1,0 +1,25 @@
+name: patch-bpquest
+
+on: push
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    if: contains(github.event.head_commit.message, 'bpquestloot')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Patch
+        run: python3 .github/scripts/patch-bp-quest-loot.py
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add src/domain/profile/commands.ts src/transport/http/routes/mcp.ts
+          if git diff --cached --quiet; then echo "nada a commitar"; exit 0; fi
+          git commit -m "fix(battlepass): nao concede mais a missao extra do passe e envia loot no questClaim"
+          git push
