@@ -1,7 +1,7 @@
 import http from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import jwt from "jsonwebtoken";
-import { handleMatchmaker } from "./matchmaker";
+import { handleMatchmaker, handleServerMatchmaker } from "./matchmaker";
 import {
   consumePendingTicket,
   getLastContext,
@@ -9,7 +9,6 @@ import {
 import { env } from "../../bootstrap/env";
 import { handleXmppConnection } from "./xmpp";
 
-/** Extrai query params de um req.url possivelmente malformado como "//" */
 const parseQuery = (rawUrl?: string): URLSearchParams => {
   if (!rawUrl) return new URLSearchParams();
   const qIndex = rawUrl.indexOf("?");
@@ -17,64 +16,76 @@ const parseQuery = (rawUrl?: string): URLSearchParams => {
   return new URLSearchParams(rawUrl.slice(qIndex + 1));
 };
 
-// Tracking de conexões ativas para cleanup
 const activeConnections = new Set<WebSocket>();
 
-/** Valida token JWT do WebSocket */
-const validateWebSocketToken = (token: string | null): { accountId: string; displayName: string } | null => {
+const validateWebSocketToken = (
+  token: string | null
+): { accountId: string; displayName: string } | null => {
   if (!token) return null;
-  
   try {
     const cleanToken = token.replace(/^eg1~/i, "");
     const payload = jwt.verify(cleanToken, env.jwtSecret) as { sub: string; dn: string };
-    
     if (!payload.sub) return null;
-    
-    return {
-      accountId: payload.sub,
-      displayName: payload.dn || payload.sub,
-    };
+    return { accountId: payload.sub, displayName: payload.dn || payload.sub };
   } catch (err) {
     console.log(`[ws] token inválido: ${err}`);
     return null;
   }
 };
 
-/** Extrai token do query param ou header */
-const extractTokenFromRequest = (req: http.IncomingMessage, params: URLSearchParams): string | null => {
-  const tokenParam = params.get("token") || params.get("access_token") || params.get("bearer");
+const extractTokenFromRequest = (
+  req: http.IncomingMessage,
+  params: URLSearchParams
+): string | null => {
+  const tokenParam =
+    params.get("token") || params.get("access_token") || params.get("bearer");
   if (tokenParam) return tokenParam;
-  
+
   const authHeader = req.headers.authorization;
   if (authHeader) {
     const match = /^Bearer\s+(.+)$/i.exec(authHeader);
     if (match) return match[1];
   }
-  
+
   const cookies = req.headers.cookie;
   if (cookies) {
     const match = /(?:^|;\s*)access_token=([^;]+)/.exec(cookies);
     if (match) return match[1];
   }
-  
   return null;
 };
 
-/** Limpa conexões fechadas do tracking */
-const cleanupClosedConnections = (): void => {
-  let deletedCount = 0;
-  for (const ws of activeConnections) {
-    if (ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
-      activeConnections.delete(ws);
-      deletedCount++;
-    }
-  }
-  if (deletedCount > 0) {
-    console.log(`[ws] cleanup: ${deletedCount} conexões fechadas removidas | total=${activeConnections.size}`);
+/** Lê o ticket Epic-Signed <tipo> <payload> <assinatura> do header Authorization */
+const parseEpicSigned = (
+  header?: string
+): { kind: string; payload: Record<string, any> } | null => {
+  if (!header || !header.startsWith("Epic-Signed ")) return null;
+  const parts = header.trim().split(/\s+/);
+  // Epic-Signed <ticketType> <payload> <signature>
+  const kind = parts[1];
+  const payloadB64 = parts[2];
+  if (!kind || !payloadB64) return null;
+  try {
+    const json = Buffer.from(payloadB64, "base64url").toString("utf8");
+    return { kind, payload: JSON.parse(json) };
+  } catch {
+    return null;
   }
 };
 
-// Cleanup a cada minuto
+const cleanupClosedConnections = (): void => {
+  let deleted = 0;
+  for (const ws of activeConnections) {
+    if (ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+      activeConnections.delete(ws);
+      deleted++;
+    }
+  }
+  if (deleted > 0) {
+    console.log(`[ws] cleanup: ${deleted} conexões fechadas removidas | total=${activeConnections.size}`);
+  }
+};
+
 setInterval(cleanupClosedConnections, 60_000);
 
 export const attachWebSocket = (server: http.Server): void => {
@@ -87,13 +98,20 @@ export const attachWebSocket = (server: http.Server): void => {
     },
     verifyClient: (info, done) => {
       console.log(
-        "[ws] upgrade | url:", info.req.url,
-        "| headers:", JSON.stringify(info.req.headers["sec-websocket-protocol"] ?? null)
+        "[ws] upgrade | url:",
+        info.req.url,
+        "| auth:",
+        String(info.req.headers.authorization ?? "").slice(0, 40)
       );
-      
+
+      const signed = parseEpicSigned(info.req.headers.authorization);
+      if (signed) {
+        (info.req as any).epicSigned = signed;
+        return done(true);
+      }
+
       const params = parseQuery(info.req.url);
       const token = extractTokenFromRequest(info.req, params);
-      
       if (token) {
         const auth = validateWebSocketToken(token);
         if (auth) {
@@ -102,7 +120,7 @@ export const attachWebSocket = (server: http.Server): void => {
           return done(true);
         }
       }
-      
+
       console.log("[ws] conexão SEM token JWT - usando fallback");
       done(true);
     },
@@ -112,8 +130,6 @@ export const attachWebSocket = (server: http.Server): void => {
     const protocol = req.headers["sec-websocket-protocol"];
     console.log("[ws] conexão | protocol:", protocol, "| url:", req.url);
 
-    // Token JWT (se presente) resolve a identidade antes de decidir o handler,
-    // porque o XMPP também precisa do accountId para o jid.
     const params = parseQuery(req.url);
     const token = extractTokenFromRequest(req, params);
     const wsAuth = token ? validateWebSocketToken(token) : null;
@@ -125,24 +141,46 @@ export const attachWebSocket = (server: http.Server): void => {
     }
 
     if (protocol === "xmpp") {
-      // Stub XMPP para presença/party. Fechar a conexão faz o cliente 6.31
-      // disparar ForceLogout ao sair da partida ("unexpectedly disconnected").
       handleXmppConnection(ws, wsAuth?.accountId);
-      activeConnections.delete(ws); // o xmpp mantém o próprio registro
+      activeConnections.delete(ws);
       return;
     }
 
     activeConnections.add(ws);
 
-    let accountId: string | undefined;
+    // 1) Servidor dedicado (ticket mms-session)
+    const signed = (req as any).epicSigned as
+      | { kind: string; payload: Record<string, any> }
+      | undefined;
+
+    if (signed && signed.kind === "mms-session") {
+      const p = signed.payload ?? {};
+      const sessionId = String(p.sessionId ?? p.session_id ?? "");
+      const accountId = String(p.accountId ?? p.sub ?? "server");
+      const bucketIds = String(p.bucketIds ?? p.bucketId ?? "");
+      const region = String(p.region ?? bucketIds.split(":")[2] ?? "NAE");
+      const playlist = String(p.playlist ?? "Playlist_DefaultSolo");
+      const maxPlayers = Number(p.maxPlayers ?? 100);
+      console.log(`[ws] conexão de SERVIDOR | session=${sessionId} | ${playlist} | ${region}`);
+      handleServerMatchmaker(ws, sessionId, accountId, playlist, region, maxPlayers);
+      ws.on("close", () => activeConnections.delete(ws));
+      return;
+    }
+
+    // 2) Jogador (ticket mms-player ou fallback)
+    let accountId: string | undefined = wsAuth?.accountId;
     let playlist = "playlist_defaultsolo";
     let region = "NAE";
-    
-    if (wsAuth) {
-      accountId = wsAuth.accountId;
-      console.log(`[ws] autenticado via JWT: ${accountId}`);
+
+    if (signed && signed.kind === "mms-player") {
+      const p = signed.payload ?? {};
+      accountId = accountId ?? (p.accountId ? String(p.accountId) : undefined);
+      const bucket = String(p.bucketId ?? "");
+      const bucketParts = bucket.split(":");
+      region = String(p.region ?? bucketParts[2] ?? region);
+      playlist = String(p.playlist ?? bucketParts[3] ?? playlist);
     }
-    
+
     if (!accountId) {
       accountId =
         params.get("accountId") ??
@@ -164,6 +202,7 @@ export const attachWebSocket = (server: http.Server): void => {
       playlist = ctx.playlist;
       region = ctx.region;
     }
+
     if (!accountId) {
       console.log("[ws] nenhuma identidade/ticket pendente — usando account=unknown");
     }
@@ -174,16 +213,11 @@ export const attachWebSocket = (server: http.Server): void => {
     });
 
     ws.on("error", (err) => {
-      console.log(`[ws] erro | account=${accountId} | error=${(err as Error).message}`);
+      console.log(`[ws] error | account=${accountId} | error=${(err as Error).message}`);
       activeConnections.delete(ws);
     });
 
-    handleMatchmaker(
-      ws,
-      accountId ?? "unknown",
-      playlist,
-      region
-    );
+    handleMatchmaker(ws, accountId ?? "unknown", playlist, region);
   });
 
   console.log("[ws] servidor WebSocket anexado");
