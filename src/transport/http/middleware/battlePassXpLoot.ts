@@ -6,9 +6,13 @@ import path from "path";
  * O XP de temporada dos prêmios de nível do Battle Pass é creditado direto no
  * perfil (grantSeasonXpToProfile), sem passar pelo recordLoot — por isso não
  * entra no lootList do GiftBox: GB_BattlePass e a tela de recompensa não o
- * mostra. Este middleware corrige a RESPOTA: quando um perfil volta com
+ * mostra. Este middleware corrige a RESPOSTA: quando um perfil volta com
  * claims novas de XP, acrescenta as entradas correspondentes no lootList do
  * giftbox e no lootResult das notificações.
+ *
+ * Cuidado: na resposta o mesmo array pode ser referenciado em mais de um
+ * lugar (paidLoot vira lootList do giftbox E lootResult da notificação), então
+ * cada array é tratado uma única vez (WeakSet) e há checagem de conteúdo.
  */
 
 const REWARD_CLAIMS_ATTRIBUTE = "battle_pass_rewards_granted";
@@ -54,16 +58,21 @@ const isRecord = (value: unknown): value is Record<string, any> =>
 const walk = (
   node: unknown,
   visit: (value: Record<string, any>) => void,
-  depth = 0
+  depth = 0,
+  seen = new WeakSet<object>()
 ): void => {
   if (depth > 12) return;
   if (Array.isArray(node)) {
-    for (const item of node) walk(item, visit, depth + 1);
+    if (seen.has(node)) return;
+    seen.add(node);
+    for (const item of node) walk(item, visit, depth + 1, seen);
     return;
   }
   if (!isRecord(node)) return;
+  if (seen.has(node)) return;
+  seen.add(node);
   visit(node);
-  for (const value of Object.values(node)) walk(value, visit, depth + 1);
+  for (const value of Object.values(node)) walk(value, visit, depth + 1, seen);
 };
 
 const tierXpQuantity = (
@@ -110,6 +119,22 @@ const appendXpEntries = (
   entries: Array<Record<string, unknown>>
 ): void => {
   if (entries.length === 0) return;
+  const handledLists = new WeakSet<unknown>();
+
+  const pushInto = (list: unknown[]): void => {
+    if (handledLists.has(list)) return;
+    handledLists.add(list);
+    for (const entry of entries) {
+      const already = list.some(
+        (existing) =>
+          isRecord(existing) &&
+          existing.itemType === entry.itemType &&
+          existing.quantity === entry.quantity &&
+          existing.itemGuid === entry.itemGuid
+      );
+      if (!already) list.push(entry);
+    }
+  };
 
   // lootList do GiftBox (itemAdded com templateId Giftbox:...)
   walk(body, (node) => {
@@ -125,12 +150,12 @@ const appendXpEntries = (
       const lootList: unknown[] = Array.isArray(attributes.lootList)
         ? attributes.lootList
         : (attributes.lootList = []);
-      for (const entry of entries) lootList.push(entry);
+      pushInto(lootList);
     }
 
     // lootResult das notificações (CatalogPurchase)
     if (isRecord(node.lootResult) && Array.isArray(node.lootResult.items)) {
-      for (const entry of entries) node.lootResult.items.push(entry);
+      pushInto(node.lootResult.items);
     }
   });
 };
