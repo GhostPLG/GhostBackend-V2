@@ -24,7 +24,8 @@ const send = (ws: WebSocket, name: string, payload: Record<string, unknown>): vo
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-const SERVER_WAIT_MS = 30_000;
+const SERVER_WAIT_MS = 120_000;
+const KEEPALIVE_MS = 5_000;
 
 export const handleServerMatchmaker = (
   ws: WebSocket,
@@ -86,7 +87,6 @@ export const handleServerMatchmaker = (
     unregisterServer(sessionId);
   });
 
-  // O servidor espera receber Registered antes de aceitar AssignMatch
   send(ws, "Registered", {});
 };
 
@@ -134,17 +134,30 @@ export const handleMatchmaker = (
 
     const matchId = uuid().replace(/-/g, "");
 
-    // espera até 30s por um servidor registrado
+    // espera por um servidor registrado (até 120s), mantendo o cliente vivo
     let server = findRegisteredServer(normalizedPlaylist, matchRegion);
     if (!server) {
       console.log(
         `[mm] nenhum servidor registrado ainda — esperando até ${SERVER_WAIT_MS / 1000}s`
       );
       const deadline = Date.now() + SERVER_WAIT_MS;
+      let lastPing = Date.now();
       while (Date.now() < deadline && !closed) {
         server = findRegisteredServer(normalizedPlaylist, matchRegion);
         if (server) break;
+        if (Date.now() - lastPing >= KEEPALIVE_MS) {
+          lastPing = Date.now();
+          send(ws, "StatusUpdate", {
+            state: "Queued",
+            ticketId,
+            queuedPlayers: 1,
+            estimatedWaitSec: 0,
+          });
+        }
         await sleep(500);
+      }
+      if (server) {
+        console.log(`[mm] servidor encontrado após espera: ${server.sessionId}`);
       }
     }
     if (closed) return;
@@ -155,7 +168,7 @@ export const handleMatchmaker = (
       const bucketId = `${env.gameServerPort}:0:${matchRegion}:${normalizedPlaylist.toLowerCase()}`;
       const matchOptions = { "match.option.warmupRequiredPlayerCount": "1" };
 
-      const assigned = awaitAssignResult(server.sessionId, matchId);
+      const assigned = awaitAssignResult(server.sessionId, matchId, 10_000);
 
       send(server.ws, "AssignMatch", {
         matchId,
@@ -188,7 +201,7 @@ export const handleMatchmaker = (
       console.log(`[mm] servidor ${server.sessionId} recusou match ${matchId}`);
     }
 
-    // Fallback (sem servidor registrado)
+    // Fallback (sem servidor registrado após a espera)
     const sessionId = uuid().replace(/-/g, "");
     send(ws, "StatusUpdate", { state: "SessionAssignment", matchId });
 
