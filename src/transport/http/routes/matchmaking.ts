@@ -50,6 +50,14 @@ const TICKET_TTL = 3600_000;
 const SESSION_TTL = 7200_000;
 const WS_TICKET_BIND_TTL = 5 * 60_000;
 
+// Player bots do CoreV2 (CoreAthenaBotManager): quantidade, nivel e chance de briga bot vs bot
+const BOT_COUNT = Number(process.env.CORE_BOT_COUNT ?? 10);
+const BOT_LEVEL = Number(process.env.CORE_BOT_LEVEL ?? 5);
+const BOT_FIGHT_CHANCE = Number(process.env.CORE_BOT_FIGHTS ?? 30);
+const BOT_HEALTH = Number(process.env.CORE_BOT_HEALTH ?? 100);
+const BOT_SHIELD = Number(process.env.CORE_BOT_SHIELD ?? 0);
+const BOT_QUESTS = (process.env.CORE_BOT_QUESTS ?? "true") === "true";
+
 const cleanupTickets = (): void => {
   const now = Date.now();
   for (const [id, ticket] of TICKETS.entries()) {
@@ -70,6 +78,7 @@ setInterval(() => {
   cleanupSessions();
 }, 5 * 60 * 1000);
 
+/** Assina o payload base64url do ticket (HMAC-SHA256), como o jogo espera */
 const signPayload = (payloadB64: string): string =>
   createHmac("sha256", env.jwtSecret).update(payloadB64).digest("base64url");
 
@@ -336,6 +345,55 @@ matchmakingRouter.get(
   }
 );
 
+/**
+ * Warmup do servidor dedicado. É o que liga os player bots do CoreV2 (CoreAthenaBotManager):
+ * o `bots` não-nulo faz o Core criar os bots no warmup, que andam, pegam loot, lutam e contam
+ * para quests. O servidor pergunta a cada 30s, depois a cada segundo até o bus sair, e mais uma
+ * vez depois.
+ */
+matchmakingRouter.post(
+  "/fortnite/api/game/v2/matchmakingservice/warmup",
+  (req, res) => {
+    const body: Record<string, any> = req.body ?? {};
+    const accountIds: string[] = Array.isArray(body.accountIds) ? body.accountIds : [];
+    const secondsLeft = Number(body.secondsLeft);
+    const phase = String(body.phase ?? "");
+    const open = phase === "Warmup" && Number.isFinite(secondsLeft) && secondsLeft > 0;
+    const sessionId = body.sessionId ?? null;
+    const playlistName = body.playlistName ?? body.playlistId ?? null;
+
+    console.log(
+      `[mm] warmup | phase=${phase} | secondsLeft=${body.secondsLeft} | players=${accountIds.length} | playlist=${playlistName} | session=${sessionId} | bots=${BOT_COUNT}`
+    );
+
+    res.json({
+      warmupSeconds: null,
+      lateJoin: false,
+      sessionId,
+      open,
+      maxPlayers: 100,
+      parties: [],
+      squads: [],
+      noFill: [],
+      bots: {
+        count: BOT_COUNT,
+        level: BOT_LEVEL,
+        health: BOT_HEALTH,
+        shield: BOT_SHIELD,
+        quests: BOT_QUESTS,
+        fights: BOT_FIGHT_CHANCE,
+        teams: false,
+        noFill: [],
+      },
+      botsMode: null,
+      stormDestructionPercent: 0,
+      takenBotNames: [],
+      resultsOnce: true,
+      progressOnce: true,
+    });
+  }
+);
+
 matchmakingRouter.get(
   "/fortnite/api/matchmaking/session/findPlayer/:accountId",
   (req, _res, next) => {
@@ -445,7 +503,6 @@ matchmakingRouter.post(
   }
 );
 
-/** RegisterPlayers: o GS espera o payload da sessão na resposta */
 matchmakingRouter.post(
   "/fortnite/api/matchmaking/session/:sessionId/players",
   requireAuth,
