@@ -80,14 +80,6 @@ const signTicket = (ticketId: string, accountId: string): string => {
   return `${payload}.${signature}`;
 };
 
-/** Le a assinatura de um ticket (mesmo HMAC do signTicket) */
-const verifySignature = (ticketId: string, accountId: string, signature: string): boolean => {
-  const expected = createHmac("sha256", env.jwtSecret)
-    .update(`${ticketId}:${accountId}`)
-    .digest("base64url");
-  return expected === signature;
-};
-
 export const normalizePlaylist = (p?: string): string => {
   if (!p) return "Playlist_DefaultSolo";
   const map: Record<string, string> = {
@@ -99,6 +91,17 @@ export const normalizePlaylist = (p?: string): string => {
     "9": "Playlist_DefaultSquad",
   };
   return map[p.toLowerCase()] ?? p;
+};
+
+/** Regiões que se sobrepõem (NA pega NAE/NAW e vice-versa) */
+export const regionsOverlap = (a: string, b: string): boolean => {
+  const x = String(a || "").toUpperCase();
+  const y = String(b || "").toUpperCase();
+  if (!x || !y) return true;
+  if (x === y) return true;
+  const group = ["NA", "NAE", "NAW"];
+  if (group.includes(x) && group.includes(y)) return true;
+  return x === "ANY" || y === "ANY";
 };
 
 export const consumePendingTicket = (accountId?: string): TicketRecord | undefined => {
@@ -150,8 +153,6 @@ export const getLastContext = (accountId: string) => LAST_CONTEXT.get(accountId)
 
 export const removeSession = (sessionId: string): boolean => SESSIONS.delete(sessionId);
 
-// --- servidores registrados no MMS ---
-
 export const registerServer = (
   sessionId: string,
   accountId: string,
@@ -165,7 +166,7 @@ export const registerServer = (
     accountId,
     ws,
     playlist: normalizePlaylist(ticket.playlist || session.playlist),
-    region: ticket.region || session.region || "NAE",
+    region: String(ticket.region || session.region || "NAE").toUpperCase(),
     maxPlayers: ticket.maxPlayers ?? session.maxPublicPlayers ?? 100,
     address: session.serverAddress ?? env.gameServerIp,
     port: session.serverPort ?? env.gameServerPort,
@@ -186,12 +187,7 @@ export const findRegisteredServer = (
   for (const server of SERVERS.values()) {
     if (server.ws.readyState !== 1) continue;
     if (server.playlist.toLowerCase() !== wanted.toLowerCase()) continue;
-    if (
-      server.region.toUpperCase() !== region.toUpperCase() &&
-      region.toUpperCase() !== "NA"
-    ) {
-      continue;
-    }
+    if (!regionsOverlap(server.region, region)) continue;
     return server;
   }
   return undefined;
@@ -227,8 +223,6 @@ export const settleAssignResult = (
 
 export const assignmentBucket = (bucketId: string): string =>
   `Fortnite:Fortnite:${bucketId}`;
-
-// --- rotas ---
 
 matchmakingRouter.get(
   "/fortnite/api/game/v2/matchmakingservice/ticket/player/:accountId",
@@ -278,7 +272,6 @@ matchmakingRouter.get(
   }
 );
 
-/** Ticket do servidor dedicado (mms-session) */
 matchmakingRouter.get(
   "/fortnite/api/game/v2/matchmakingservice/ticket/session/:sessionId",
   requireAuth,
@@ -325,8 +318,10 @@ matchmakingRouter.get(
         bucketIds,
         sessionId: session.id,
         region,
+        playlist: normalizePlaylist(session.playlist),
         accountId,
         ticketId,
+        maxPlayers: Number(req.query.maxPlayers ?? session.maxPublicPlayers ?? 100),
         expiresAt: new Date(Date.now() + TICKET_TTL).toISOString(),
       },
       signature: signTicket(ticketId, accountId),
@@ -569,7 +564,6 @@ matchmakingRouter.post(
   }
 );
 
-/** Criação da sessão do servidor dedicado (POST /matchmaking/session, sem :sessionId) */
 matchmakingRouter.post("/fortnite/api/matchmaking/session", (req, res) => {
   const body: Record<string, any> = req.body ?? {};
   const attrs: Record<string, any> = body.attributes ?? {};
