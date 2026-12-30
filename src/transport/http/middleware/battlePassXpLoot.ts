@@ -10,9 +10,11 @@ import path from "path";
  * claims novas de XP, acrescenta as entradas correspondentes no lootList do
  * giftbox e no lootResult das notificações.
  *
- * Cuidado: na resposta o mesmo array pode ser referenciado em mais de um
+ * Cuidado 1: na resposta o mesmo array pode ser referenciado em mais de um
  * lugar (paidLoot vira lootList do giftbox E lootResult da notificação), então
- * cada array é tratado uma única vez (WeakSet) e há checagem de conteúdo.
+ * cada array é tratado uma única vez (WeakSet).
+ * Cuidado 2: dois níveis podem dar o MESMO XP (2 x 1000) — a deduplicação é
+ * por CONTAGEM de ocorrências, não por existência.
  */
 
 const REWARD_CLAIMS_ATTRIBUTE = "battle_pass_rewards_granted";
@@ -114,6 +116,9 @@ const readClaims = (body: unknown): string[] | null => {
   return found;
 };
 
+const signature = (item: Record<string, any>): string =>
+  `${String(item.itemType).toLowerCase()}|${String(item.itemGuid).toLowerCase()}|${String(item.quantity)}`;
+
 const appendXpEntries = (
   body: unknown,
   entries: Array<Record<string, unknown>>
@@ -124,15 +129,29 @@ const appendXpEntries = (
   const pushInto = (list: unknown[]): void => {
     if (handledLists.has(list)) return;
     handledLists.add(list);
+
+    // quantas entradas de cada assinatura queremos no total
+    const wanted = new Map<string, number>();
     for (const entry of entries) {
-      const already = list.some(
-        (existing) =>
-          isRecord(existing) &&
-          existing.itemType === entry.itemType &&
-          existing.quantity === entry.quantity &&
-          existing.itemGuid === entry.itemGuid
-      );
-      if (!already) list.push(entry);
+      const key = signature(entry);
+      wanted.set(key, (wanted.get(key) ?? 0) + 1);
+    }
+    // quantas já existem na lista
+    const present = new Map<string, number>();
+    for (const item of list) {
+      if (!isRecord(item) || typeof item.itemType !== "string") continue;
+      const key = signature(item);
+      present.set(key, (present.get(key) ?? 0) + 1);
+    }
+    // completa apenas a diferença (permite 2 x 1000 sem duplicar o que já havia)
+    for (const entry of entries) {
+      const key = signature(entry);
+      const have = present.get(key) ?? 0;
+      const want = wanted.get(key) ?? 0;
+      if (have < want) {
+        list.push(entry);
+        present.set(key, have + 1);
+      }
     }
   };
 
