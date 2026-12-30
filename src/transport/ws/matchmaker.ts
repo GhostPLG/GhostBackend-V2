@@ -11,6 +11,8 @@ import {
   registerServer,
   unregisterServer,
   normalizePlaylist,
+  getTicket,
+  getSession,
 } from "../http/routes/matchmaking";
 
 const send = (ws: WebSocket, name: string, payload: Record<string, unknown>): void => {
@@ -24,7 +26,6 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 
 const SERVER_WAIT_MS = 30_000;
 
-/** Servidor dedicado conectado ao MMS */
 export const handleServerMatchmaker = (
   ws: WebSocket,
   sessionId: string,
@@ -33,13 +34,14 @@ export const handleServerMatchmaker = (
   region: string,
   maxPlayers: number
 ): void => {
+  const session = getSession(sessionId);
   const server = registerServer(sessionId, accountId, ws, {
     ticketId: "",
     kind: "session",
     accountId,
     bucketId: "",
     region,
-    playlist,
+    playlist: session ? normalizePlaylist(session.playlist) : normalizePlaylist(playlist),
     sessionId,
     maxPlayers,
     createdAt: Date.now(),
@@ -52,7 +54,7 @@ export const handleServerMatchmaker = (
   }
 
   console.log(
-    `[mm] servidor registrado | session=${sessionId} | ${playlist} | ${region} | ${server.address}:${server.port}`
+    `[mm] servidor registrado | session=${sessionId} | ${server.playlist} | ${server.region} | ${server.address}:${server.port}`
   );
 
   ws.on("message", (raw) => {
@@ -84,10 +86,10 @@ export const handleServerMatchmaker = (
     unregisterServer(sessionId);
   });
 
+  // O servidor espera receber Registered antes de aceitar AssignMatch
   send(ws, "Registered", {});
 };
 
-/** Jogador (cliente) conectado ao MMS */
 export const handleMatchmaker = (
   ws: WebSocket,
   accountId = "unknown",
@@ -95,7 +97,8 @@ export const handleMatchmaker = (
   region = "NAE"
 ): void => {
   const ctx = getLastContext(accountId);
-  const ticketId = ctx?.ticketId ?? uuid().replace(/-/g, "");
+  const ticket = ctx ? getTicket(ctx.ticketId) : undefined;
+  const ticketId = ctx?.ticketId ?? ticket?.ticketId ?? uuid().replace(/-/g, "");
   const normalizedPlaylist = normalizePlaylist(playlist || ctx?.playlist);
   const matchRegion = region || ctx?.region || "NAE";
 
@@ -103,16 +106,6 @@ export const handleMatchmaker = (
   ws.on("close", () => {
     closed = true;
   });
-
-  const waitForServer = async () => {
-    const deadline = Date.now() + SERVER_WAIT_MS;
-    while (Date.now() < deadline && !closed) {
-      const found = findRegisteredServer(normalizedPlaylist, matchRegion);
-      if (found) return found;
-      await sleep(500);
-    }
-    return undefined;
-  };
 
   const run = async (): Promise<void> => {
     console.log(
@@ -139,16 +132,22 @@ export const handleMatchmaker = (
     });
     if (closed) return;
 
+    const matchId = uuid().replace(/-/g, "");
+
+    // espera até 30s por um servidor registrado
     let server = findRegisteredServer(normalizedPlaylist, matchRegion);
-    let waited = false;
     if (!server) {
-      console.log(`[mm] nenhum servidor registrado ainda — esperando até ${SERVER_WAIT_MS / 1000}s`);
-      server = await waitForServer();
-      waited = true;
+      console.log(
+        `[mm] nenhum servidor registrado ainda — esperando até ${SERVER_WAIT_MS / 1000}s`
+      );
+      const deadline = Date.now() + SERVER_WAIT_MS;
+      while (Date.now() < deadline && !closed) {
+        server = findRegisteredServer(normalizedPlaylist, matchRegion);
+        if (server) break;
+        await sleep(500);
+      }
     }
     if (closed) return;
-
-    const matchId = uuid().replace(/-/g, "");
 
     if (server) {
       send(ws, "StatusUpdate", { state: "SessionAssignment", matchId });
@@ -186,10 +185,10 @@ export const handleMatchmaker = (
         return;
       }
 
-      console.log(`[mm] servidor ${server.sessionId} recusou match ${matchId}${waited ? " (após espera)" : ""}`);
+      console.log(`[mm] servidor ${server.sessionId} recusou match ${matchId}`);
     }
 
-    // Fallback (sem servidor registrado): mantém o comportamento anterior
+    // Fallback (sem servidor registrado)
     const sessionId = uuid().replace(/-/g, "");
     send(ws, "StatusUpdate", { state: "SessionAssignment", matchId });
 
