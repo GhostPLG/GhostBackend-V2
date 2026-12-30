@@ -93,7 +93,6 @@ export const normalizePlaylist = (p?: string): string => {
   return map[p.toLowerCase()] ?? p;
 };
 
-/** Regiões que se sobrepõem (NA pega NAE/NAW e vice-versa) */
 export const regionsOverlap = (a: string, b: string): boolean => {
   const x = String(a || "").toUpperCase();
   const y = String(b || "").toUpperCase();
@@ -141,6 +140,9 @@ export const registerTicket = (
 ): void => {
   TICKETS.set(ticketId, { ...ticket, ticketId });
 };
+
+export const getTicket = (ticketId?: string): TicketRecord | undefined =>
+  ticketId ? TICKETS.get(ticketId) : undefined;
 
 export const registerSession = (session: Record<string, any>): void => {
   SESSIONS.set(session.id, session);
