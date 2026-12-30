@@ -18,6 +18,9 @@ import { gameServerRouter } from "../transport/http/routes/gameServer";
 import { PROFILE_IDS } from "../infrastructure/catalog/fortnite";
 import { profileLoader } from "../infrastructure/catalog/ProfileLoader";
 import { createConsecutiveLogFilter } from "../infrastructure/logging/consecutiveLogFilter";
+import { installBattlePassXpLootFix } from "../domain/profile/battlePassXpLootFix";
+
+installBattlePassXpLootFix();
 
 const app = express();
 const logRequest = createConsecutiveLogFilter();
