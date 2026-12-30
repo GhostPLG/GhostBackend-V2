@@ -1,6 +1,7 @@
 import { v1Adapter } from "./v1_11";
 import { v4Adapter } from "./v4_2";
 import { v6Adapter } from "./v6";
+import { v7Adapter } from "./v7_40";
 
 /**
  * Diferenças de contrato entre builds vivem aqui, não espalhadas nas rotas.
@@ -35,6 +36,7 @@ export const parseBuildFromUserAgent = (userAgent: string | undefined): number =
 
 export const resolveAdapter = (userAgent: string | undefined): BuildAdapter => {
   const build = parseBuildFromUserAgent(userAgent);
+  if (build >= 700 && build < 800) return v7Adapter;
   if (build === 631) return v6Adapter;
   if (build === 111) return v1Adapter;
   if (build === 402) return v4Adapter;
