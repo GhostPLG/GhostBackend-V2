@@ -1,87 +1,78 @@
 import { Router } from "express";
 import { v4 as uuid } from "uuid";
 import { createHmac } from "crypto";
+import type { WebSocket } from "ws";
 import { requireAuth, AuthenticatedRequest } from "../middleware/auth";
 import { env } from "../../../bootstrap/env";
 
 export const matchmakingRouter = Router();
 
-// ---------------------------------------------------------------------------
-// Estado em memória
-// ---------------------------------------------------------------------------
-interface TicketRecord {
+export interface TicketRecord {
   ticketId: string;
+  kind: "player" | "session";
   accountId: string;
   bucketId: string;
   region: string;
   playlist: string;
+  sessionId?: string;
+  maxPlayers?: number;
   createdAt: number;
 }
 
 const TICKETS = new Map<string, TicketRecord>();
 const SESSIONS = new Map<string, Record<string, any>>();
-
-// liga accountId -> último ticket/playlist, para o WS recuperar contexto
 const LAST_CONTEXT = new Map<
   string,
   { ticketId: string; playlist: string; region: string }
 >();
 
+export interface RegisteredServer {
+  sessionId: string;
+  accountId: string;
+  ws: WebSocket;
+  playlist: string;
+  region: string;
+  maxPlayers: number;
+  address: string;
+  port: number;
+}
 
-// ---------------------------------------------------------------------------
-// Cleanup automático de estado em memória
-// ---------------------------------------------------------------------------
+const SERVERS = new Map<string, RegisteredServer>();
 
-// TTL para tickets (1 hora) e sessões (2 horas)
-const TICKET_TTL = 3600_000; // 1 hora
-const SESSION_TTL = 7200_000; // 2 horas
+interface PendingAssignment {
+  matchId: string;
+  resolve: (ok: boolean) => void;
+}
+
+const PENDING = new Map<string, PendingAssignment>();
+
+const TICKET_TTL = 3600_000;
+const SESSION_TTL = 7200_000;
 const WS_TICKET_BIND_TTL = 5 * 60_000;
 
-/** Limpa tickets expirados */
 const cleanupTickets = (): void => {
   const now = Date.now();
-  let deletedCount = 0;
-  
   for (const [id, ticket] of TICKETS.entries()) {
-    if (now - ticket.createdAt > TICKET_TTL) {
-      TICKETS.delete(id);
-      deletedCount++;
-    }
-  }
-  
-  if (deletedCount > 0) {
-    console.log(`[mm] cleanup: ${deletedCount} tickets expirados removidos | total=${TICKETS.size}`);
+    if (now - ticket.createdAt > TICKET_TTL) TICKETS.delete(id);
   }
 };
 
-/** Limpa sessões expiradas */
 const cleanupSessions = (): void => {
   const now = Date.now();
-  let deletedCount = 0;
-  
   for (const [id, session] of SESSIONS.entries()) {
-    const expiresAt = new Date(session.expiresAt || session.createdAt).getTime();
-    if (now > expiresAt + SESSION_TTL) {
-      SESSIONS.delete(id);
-      deletedCount++;
-    }
-  }
-  
-  if (deletedCount > 0) {
-    console.log(`[mm] cleanup: ${deletedCount} sessões expiradas removidas | total=${SESSIONS.size}`);
+    const expiresAt = new Date(session.expiresAt || session.createdAt || now).getTime();
+    if (now > expiresAt + SESSION_TTL) SESSIONS.delete(id);
   }
 };
 
-// Inicia cleanup a cada 5 minutos
 setInterval(() => {
   cleanupTickets();
   cleanupSessions();
 }, 5 * 60 * 1000);
 
-
 const signTicket = (ticketId: string, accountId: string): string => {
   const payload = Buffer.from(
-    JSON.stringify({ tid: ticketId, sub: accountId, exp: Date.now() + 3600_000 })
+    JSON.stringify({ tid: ticketId, sub: accountId, exp: Date.now() + TICKET_TTL })
   ).toString("base64url");
   const signature = createHmac("sha256", env.jwtSecret)
     .update(payload)
@@ -89,8 +80,15 @@ const signTicket = (ticketId: string, accountId: string): string => {
   return `${payload}.${signature}`;
 };
 
-/** Normaliza o nome da playlist para o formato interno do Unreal */
-const normalizePlaylist = (p?: string): string => {
+/** Le a assinatura de um ticket (mesmo HMAC do signTicket) */
+const verifySignature = (ticketId: string, accountId: string, signature: string): boolean => {
+  const expected = createHmac("sha256", env.jwtSecret)
+    .update(`${ticketId}:${accountId}`)
+    .digest("base64url");
+  return expected === signature;
+};
+
+export const normalizePlaylist = (p?: string): string => {
   if (!p) return "Playlist_DefaultSolo";
   const map: Record<string, string> = {
     playlist_defaultsolo: "Playlist_DefaultSolo",
@@ -100,45 +98,40 @@ const normalizePlaylist = (p?: string): string => {
     "10": "Playlist_DefaultDuo",
     "9": "Playlist_DefaultSquad",
   };
-  return map[p] ?? p;
+  return map[p.toLowerCase()] ?? p;
 };
 
-/** Associa um WebSocket ao ticket pendente mais antigo, sem reutilizar outra conta. */
-export const consumePendingTicket = (
-  accountId?: string
-): TicketRecord | undefined => {
+export const consumePendingTicket = (accountId?: string): TicketRecord | undefined => {
   const now = Date.now();
   let selectedId: string | undefined;
-  let selectedTicket: TicketRecord | undefined;
+  let selected: TicketRecord | undefined;
 
-  for (const [ticketId, ticket] of TICKETS.entries()) {
+  for (const [id, ticket] of TICKETS.entries()) {
+    if (ticket.kind !== "player") continue;
     if (now - ticket.createdAt > WS_TICKET_BIND_TTL) {
-      TICKETS.delete(ticketId);
+      TICKETS.delete(id);
       continue;
     }
     if (accountId && ticket.accountId !== accountId) continue;
-    if (!selectedTicket || ticket.createdAt < selectedTicket.createdAt) {
-      selectedId = ticketId;
-      selectedTicket = ticket;
+    if (!selected || ticket.createdAt < selected.createdAt) {
+      selectedId = id;
+      selected = ticket;
     }
   }
 
-  if (selectedId && selectedTicket) {
+  if (selectedId && selected) {
     TICKETS.delete(selectedId);
-    LAST_CONTEXT.set(selectedTicket.accountId, {
-      ticketId: selectedTicket.ticketId,
-      playlist: selectedTicket.playlist,
-      region: selectedTicket.region,
+    LAST_CONTEXT.set(selected.accountId, {
+      ticketId: selected.ticketId,
+      playlist: selected.playlist,
+      region: selected.region,
     });
   } else if (accountId) {
     LAST_CONTEXT.delete(accountId);
   }
-  return selectedTicket;
+  return selected;
 };
 
-// ---------------------------------------------------------------------------
-// Exports usados pelo matchmaker.ts
-// ---------------------------------------------------------------------------
 export const registerTicket = (
   ticketId: string,
   ticket: Omit<TicketRecord, "ticketId">
@@ -148,20 +141,95 @@ export const registerTicket = (
 
 export const registerSession = (session: Record<string, any>): void => {
   SESSIONS.set(session.id, session);
-  console.log(`[mm] registerSession ${session.id} | total=${SESSIONS.size}`);
 };
+
+export const getSession = (sessionId: string): Record<string, any> | undefined =>
+  SESSIONS.get(sessionId);
 
 export const getLastContext = (accountId: string) => LAST_CONTEXT.get(accountId);
 
+export const removeSession = (sessionId: string): boolean => SESSIONS.delete(sessionId);
 
-// Função para remover sessão manualmente
-export const removeSession = (sessionId: string): boolean => {
-  return SESSIONS.delete(sessionId);
+// --- servidores registrados no MMS ---
+
+export const registerServer = (
+  sessionId: string,
+  accountId: string,
+  ws: WebSocket,
+  ticket: TicketRecord
+): RegisteredServer | undefined => {
+  const session = SESSIONS.get(sessionId);
+  if (!session) return undefined;
+  const server: RegisteredServer = {
+    sessionId,
+    accountId,
+    ws,
+    playlist: normalizePlaylist(ticket.playlist || session.playlist),
+    region: ticket.region || session.region || "NAE",
+    maxPlayers: ticket.maxPlayers ?? session.maxPublicPlayers ?? 100,
+    address: session.serverAddress ?? env.gameServerIp,
+    port: session.serverPort ?? env.gameServerPort,
+  };
+  SERVERS.set(sessionId, server);
+  return server;
 };
 
-// ---------------------------------------------------------------------------
-// 1. Ticket de matchmaking — primeiro passo do fluxo no 6.31
-// ---------------------------------------------------------------------------
+export const unregisterServer = (sessionId: string): void => {
+  SERVERS.delete(sessionId);
+};
+
+export const findRegisteredServer = (
+  playlist: string,
+  region: string
+): RegisteredServer | undefined => {
+  const wanted = normalizePlaylist(playlist);
+  for (const server of SERVERS.values()) {
+    if (server.ws.readyState !== 1) continue;
+    if (server.playlist.toLowerCase() !== wanted.toLowerCase()) continue;
+    if (
+      server.region.toUpperCase() !== region.toUpperCase() &&
+      region.toUpperCase() !== "NA"
+    ) {
+      continue;
+    }
+    return server;
+  }
+  return undefined;
+};
+
+export const awaitAssignResult = (
+  sessionId: string,
+  matchId: string,
+  timeoutMs = 5000
+): Promise<boolean> =>
+  new Promise((resolve) => {
+    PENDING.set(sessionId, { matchId, resolve });
+    setTimeout(() => {
+      const pending = PENDING.get(sessionId);
+      if (pending && pending.matchId === matchId) {
+        PENDING.delete(sessionId);
+        resolve(false);
+      }
+    }, timeoutMs).unref?.();
+  });
+
+export const settleAssignResult = (
+  sessionId: string,
+  matchId: string,
+  result: string
+): void => {
+  const pending = PENDING.get(sessionId);
+  if (pending && pending.matchId === matchId) {
+    PENDING.delete(sessionId);
+    pending.resolve(result === "ready");
+  }
+};
+
+export const assignmentBucket = (bucketId: string): string =>
+  `Fortnite:Fortnite:${bucketId}`;
+
+// --- rotas ---
+
 matchmakingRouter.get(
   "/fortnite/api/game/v2/matchmakingservice/ticket/player/:accountId",
   requireAuth,
@@ -169,7 +237,6 @@ matchmakingRouter.get(
     const accountId = req.params.accountId;
     const bucketId = String(req.query.bucketId ?? "0:0:NAE:playlist_defaultsolo");
 
-    // grava o build id — o /session/:id vai ler daqui
     res.cookie("currentbuildUniqueId", bucketId.split(":")[0]);
 
     const parts = bucketId.split(":");
@@ -179,6 +246,7 @@ matchmakingRouter.get(
 
     const ticketId = uuid().replace(/-/g, "");
     registerTicket(ticketId, {
+      kind: "player",
       accountId,
       bucketId,
       region,
@@ -187,7 +255,6 @@ matchmakingRouter.get(
     });
     LAST_CONTEXT.set(accountId, { ticketId, playlist, region });
 
-    // serviceUrl SEM caminho — o cliente monta o path sozinho
     const serviceUrl = `ws://${env.publicHost}:${env.publicPort}`;
 
     const payloadObj = {
@@ -196,12 +263,10 @@ matchmakingRouter.get(
       playlist: bucketPlaylist,
       accountId,
       ticketId,
-      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      expiresAt: new Date(Date.now() + TICKET_TTL).toISOString(),
     };
 
-    console.log(
-      `[mm] ticket ${ticketId} | ${playlist} | ${region} | ${serviceUrl}`
-    );
+    console.log(`[mm] ticket ${ticketId} | ${playlist} | ${region} | ${serviceUrl}`);
 
     res.json({
       serviceUrl,
@@ -213,9 +278,62 @@ matchmakingRouter.get(
   }
 );
 
-// ---------------------------------------------------------------------------
-// 2. findPlayer — PRECISA vir antes de /session/:sessionId
-// ---------------------------------------------------------------------------
+/** Ticket do servidor dedicado (mms-session) */
+matchmakingRouter.get(
+  "/fortnite/api/game/v2/matchmakingservice/ticket/session/:sessionId",
+  requireAuth,
+  (req: AuthenticatedRequest, res) => {
+    const session = SESSIONS.get(req.params.sessionId);
+    if (!session) {
+      return res.status(404).json({
+        errorCode: "errors.com.epicgames.common.not_found",
+        errorMessage: `Session ${req.params.sessionId} not found`,
+        numericErrorCode: 1004,
+        originatingService: "any",
+        intent: "prod",
+      });
+    }
+
+    const accountId = (req as any).account?.accountId ?? "server";
+    const bucketIds = String(
+      req.query.bucketIds ??
+        `${res.req.cookies?.currentbuildUniqueId ?? 0}:0:${session.region ?? "NAE"}:*`
+    );
+    const region = bucketIds.split(":")[2] || session.region || "NAE";
+    const ticketId = uuid().replace(/-/g, "");
+
+    registerTicket(ticketId, {
+      kind: "session",
+      accountId,
+      bucketId: bucketIds,
+      region,
+      playlist: normalizePlaylist(session.playlist),
+      sessionId: session.id,
+      maxPlayers: Number(req.query.maxPlayers ?? session.maxPublicPlayers ?? 100),
+      createdAt: Date.now(),
+    });
+
+    const serviceUrl = `ws://${env.publicHost}:${env.publicPort}`;
+
+    console.log(`[mm] ticket de sessao ${ticketId} | ${session.id} | ${bucketIds}`);
+
+    res.json({
+      serviceUrl,
+      ticketType: "mms-session",
+      ticketId,
+      payload: {
+        bucketIds,
+        sessionId: session.id,
+        region,
+        accountId,
+        ticketId,
+        expiresAt: new Date(Date.now() + TICKET_TTL).toISOString(),
+      },
+      signature: signTicket(ticketId, accountId),
+    });
+  }
+);
+
 matchmakingRouter.get(
   "/fortnite/api/matchmaking/session/findPlayer/:accountId",
   (req, _res, next) => {
@@ -228,13 +346,9 @@ matchmakingRouter.get(
   }
 );
 
-// ---------------------------------------------------------------------------
-// 3. Consulta de sessão — o cliente pede logo após o "Play" do WebSocket
-// ---------------------------------------------------------------------------
 matchmakingRouter.get(
   "/fortnite/api/matchmaking/session/:sessionId",
   (req, res, next) => {
-    // o 6.31 chama essa rota sem token em alguns builds
     if (!req.headers.authorization) {
       console.log("[mm] session sem auth — seguindo sem validar");
       (req as any).account = { accountId: "unknown", displayName: "Player" };
@@ -285,7 +399,7 @@ matchmakingRouter.get(
         PLAYLISTNAME_s: normalizePlaylist(session.playlist),
         SESSIONKEY_s: session.sessionKey,
         TENANT_s: "Fortnite",
-        BEACONPORT_i: 15009,
+        BEACONPORT_i: session.beaconPort ?? 15009,
       },
       publicPlayers: [],
       privatePlayers: [],
@@ -305,9 +419,6 @@ matchmakingRouter.get(
   }
 );
 
-// ---------------------------------------------------------------------------
-// 4. Join na sessão — retorna 204 sem corpo (é o que o 6.31 espera)
-// ---------------------------------------------------------------------------
 matchmakingRouter.post(
   "/fortnite/api/matchmaking/session/:sessionId/join",
   requireAuth,
@@ -315,7 +426,7 @@ matchmakingRouter.post(
     const s = SESSIONS.get(req.params.sessionId);
 
     if (!s) {
-      console.log(`[mm] join em sessão inexistente: ${req.params.sessionId}`);
+      console.log(`[mm] join em sessao inexistente: ${req.params.sessionId}`);
       return res.status(404).json({
         errorCode: "errors.com.epicgames.common.not_found",
         errorMessage: `Session ${req.params.sessionId} not found`,
@@ -328,7 +439,6 @@ matchmakingRouter.post(
     console.log(
       `[mm] join aceito | session=${req.params.sessionId} | ${s.serverAddress}:${s.serverPort}`
     );
-    // 6.31 espera 204 sem corpo aqui
     res.status(204).end();
   }
 );
@@ -354,9 +464,6 @@ matchmakingRouter.post(
   }
 );
 
-// ---------------------------------------------------------------------------
-// 5. Sessão por account + sessionId — pedida após o join
-// ---------------------------------------------------------------------------
 matchmakingRouter.get(
   "/fortnite/api/game/v2/matchmaking/account/:accountId/session/:sessionId",
   requireAuth,
@@ -390,9 +497,6 @@ matchmakingRouter.get(
   }
 );
 
-// ---------------------------------------------------------------------------
-// 6. Chave de criptografia da sessão
-// ---------------------------------------------------------------------------
 matchmakingRouter.get(
   "/fortnite/api/game/v2/matchmaking/account/:accountId/session/:sessionId/encryption",
   requireAuth,
@@ -405,8 +509,6 @@ matchmakingRouter.get(
   }
 );
 
-// --- ciclo de vida da sessao: heartbeat, update e delete ---
-// O cliente 4.2 chama estas rotas enquanto est`a no lobby da partida e ao sai-la.
 const sessionPayload = (session: Record<string, any>) => ({
   id: session.id,
   ownerId: session.ownerId,
@@ -431,7 +533,7 @@ const sessionPayload = (session: Record<string, any>) => ({
     PLAYLISTNAME_s: normalizePlaylist(session.playlist),
     SESSIONKEY_s: session.sessionKey,
     TENANT_s: "Fortnite",
-    BEACONPORT_i: 15009,
+    BEACONPORT_i: session.beaconPort ?? 15009,
   },
   publicPlayers: [],
   privatePlayers: [],
@@ -467,10 +569,52 @@ matchmakingRouter.post(
   }
 );
 
+/** Criação da sessão do servidor dedicado (POST /matchmaking/session, sem :sessionId) */
+matchmakingRouter.post("/fortnite/api/matchmaking/session", (req, res) => {
+  const body: Record<string, any> = req.body ?? {};
+  const attrs: Record<string, any> = body.attributes ?? {};
+
+  const id: string = body.id && typeof body.id === "string" ? body.id : uuid().replace(/-/g, "");
+  const region = String(
+    attrs.REGION_s ?? body.region ?? req.cookies?.currentbuildUniqueId ?? "NAE"
+  );
+  const playlist = normalizePlaylist(String(attrs.PLAYLISTNAME_s ?? body.playlist ?? "Playlist_DefaultSolo"));
+
+  const session: Record<string, any> = {
+    id,
+    ownerId: String(body.ownerId ?? "Server"),
+    ownerName: String(body.ownerName ?? "Server"),
+    serverName: String(body.serverName ?? `CoreV2 ${playlist}`),
+    serverAddress: env.gameServerIp,
+    serverPort: env.gameServerPort,
+    maxPublicPlayers: Number(body.maxPublicPlayers ?? 100),
+    openPublicPlayers: Number(body.openPublicPlayers ?? 99),
+    maxPrivatePlayers: Number(body.maxPrivatePlayers ?? 0),
+    openPrivatePlayers: Number(body.openPrivatePlayers ?? 0),
+    allowJoinInProgress: Boolean(body.allowJoinInProgress),
+    shouldAdvertise: Boolean(body.shouldAdvertise),
+    isDedicated: true,
+    started: Boolean(body.started),
+    region,
+    playlist,
+    sessionKey: String(body.sessionKey ?? uuid().replace(/-/g, "").toUpperCase()),
+    beaconPort: Number(attrs.BEACONPORT_i ?? 15009),
+    players: [],
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + SESSION_TTL).toISOString(),
+  };
+
+  SESSIONS.set(id, session);
+  console.log(`[mm] sessão de servidor criada: ${id} | ${playlist} | ${region} | ${session.serverAddress}:${session.serverPort}`);
+
+  res.json(sessionPayload(session));
+});
+
 matchmakingRouter.delete(
   "/fortnite/api/matchmaking/session/:sessionId",
   (req, res) => {
     SESSIONS.delete(req.params.sessionId);
+    SERVERS.delete(req.params.sessionId);
     res.status(204).end();
   }
 );
