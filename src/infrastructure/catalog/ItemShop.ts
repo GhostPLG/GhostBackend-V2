@@ -68,7 +68,7 @@ type BattlePassCatalogOffer = (BattlePassOffer | BattlePassTierOffer) & {
 const battlePassOffers: BattlePassCatalogOffer[] = [
   {
     type: "battle_pass",
-    offerId: "19D4A5ACC90B4CDF88766A0C8A6D13FB",
+    offerId: "19D4A5ACC90B4CD788766A0C8A6D13FB",
     devName: "BR.Season6.BattleBundle.01",
     title: "Battle Bundle",
     shortDescription: "Battle Pass + 25 tiers!",
@@ -129,7 +129,7 @@ const getSeason4BattlePassOffers = (season: number): BattlePassCatalogOffer[] =>
       offerId: rewards.battleBundleOfferId,
       devName: `BR.Season${season}.BattleBundle.01`,
       title: "Battle Bundle",
-      shortDescription: "Battle pass + 25 tiers!",
+      shortDescription: "Battle Pass + 25 tiers!",
       description: "Get the Battle Pass plus 25 tiers and unlock rewards faster.",
       price: 2800,
       season,
@@ -173,7 +173,60 @@ const getSeason4BattlePassOffers = (season: number): BattlePassCatalogOffer[] =>
   return offers;
 };
 
+/**
+ * Ofertas de Battle Pass da Season 7 (7.00-7.40, CL-5046157).
+ * offerIds: LawinServer responses/Athena/BattlePass/Season7.json.
+ * Preços: Core-Backend (passe 950, bundle 2800, tier 150 - o tierOfferId
+ * 64A3020B098841A7805EE257D68C554F é o BattlePassLevelOfferID da AthenaSeason7).
+ * display assets: Core-Backend src/battlepass/season2.js (DA_BR_Season7_BattlePass,
+ * DA_BR_Season7_BattlePassWithLevels).
+ */
+const getSeason7BattlePassOffers = (season: number): BattlePassCatalogOffer[] => [
+  {
+    type: "battle_pass",
+    offerId: "347A90158C64424980E8C1B3DC088F37",
+    devName: `BR.Season${season}.BattleBundle.01`,
+    title: "Battle Bundle",
+    shortDescription: "Battle Pass + 25 tiers!",
+    description: "Get the Battle Pass plus 25 tiers and unlock rewards faster.",
+    price: 2800,
+    season,
+    grantLevels: 25,
+    regularPrice: 2800,
+    sortPriority: 0,
+    displayAssetPath: `/Game/Catalog/DisplayAssets/DA_BR_Season${season}_BattlePassWithLevels.DA_BR_Season${season}_BattlePassWithLevels`,
+  },
+  {
+    type: "battle_pass",
+    offerId: "3A3C99847F144AF3A030DB5690477F5A",
+    devName: `BR.Season${season}.BattlePass.01`,
+    title: "Battle Pass",
+    shortDescription: `Season ${season}`,
+    description: `Unlock the Season ${season} Battle Pass and earn rewards by playing.`,
+    price: 950,
+    season,
+    grantLevels: 0,
+    regularPrice: 1800,
+    sortPriority: 1,
+    displayAssetPath: `/Game/Catalog/DisplayAssets/DA_BR_Season${season}_BattlePass.DA_BR_Season${season}_BattlePass`,
+  },
+  {
+    type: "battle_pass_tier",
+    offerId: "64A3020B098841A7805EE257D68C554F",
+    devName: `BR.Season${season}.SingleTier.01`,
+    title: "Battle Pass Level",
+    shortDescription: "Get great rewards now!",
+    description: "Get great rewards now!",
+    price: 150,
+    season,
+    regularPrice: 150,
+    sortPriority: 2,
+    displayAssetPath: "",
+  },
+];
+
 const getBattlePassOffers = (season: number): BattlePassCatalogOffer[] => {
+  if (season === 7) return getSeason7BattlePassOffers(season);
   if (season === 6) return battlePassOffers;
   if (season === 4) return getSeason4BattlePassOffers(season);
   if (season !== 2) return [];
