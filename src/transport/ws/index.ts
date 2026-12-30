@@ -5,6 +5,7 @@ import { handleMatchmaker, handleServerMatchmaker } from "./matchmaker";
 import {
   consumePendingTicket,
   getLastContext,
+  getTicket,
 } from "../http/routes/matchmaking";
 import { env } from "../../bootstrap/env";
 import { handleXmppConnection } from "./xmpp";
@@ -56,21 +57,24 @@ const extractTokenFromRequest = (
 };
 
 /**
- * Header do jogo: "Epic-Signed <ticketType> <payloadBase64> <signature>".
- * O jogo pode mandar mais de um espaço entre os campos, então filtramos os vazios.
+ * Header do jogo: "Epic-Signed <ticketType> <payloadBase64Url> <signature>".
+ * O payload é base64url de JSON; também tolera payloadB64.sig ou espaços extras.
  */
 const parseEpicSigned = (
   header?: string
-): { kind: string; payload: Record<string, any>; raw: string } | null => {
+): { kind: string; payload: Record<string, any>; payloadB64: string } | null => {
   if (!header || !header.startsWith("Epic-Signed ")) return null;
   const parts = header.trim().split(/\s+/).filter(Boolean);
-  // parts[0] = Epic-Signed, parts[1] = mms-session|mms-player, parts[2] = payload, parts[3] = signature
   const kind = parts[1];
-  const payloadB64 = parts[2];
+  let payloadB64 = parts[2];
   if (!kind || !payloadB64) return null;
+  // algumas builds colam a assinatura no payload com '.'
+  if (payloadB64.includes(".")) payloadB64 = payloadB64.split(".")[0];
   try {
     const json = Buffer.from(payloadB64, "base64url").toString("utf8");
-    return { kind, payload: JSON.parse(json), raw: payloadB64 };
+    const end = json.indexOf("}");
+    const trimmed = end >= 0 ? json.slice(0, end + 1) : json;
+    return { kind, payload: JSON.parse(trimmed), payloadB64 };
   } catch (err) {
     console.log(`[ws] Epic-Signed payload inválido (${kind}): ${err}`);
     return null;
@@ -134,11 +138,10 @@ export const attachWebSocket = (server: http.Server): void => {
     const protocol = req.headers["sec-websocket-protocol"];
     console.log("[ws] conexão | protocol:", protocol, "| url:", req.url);
 
-    // O verifyClient pode receber outra instância de req; se o header vier no req
-    // da conexão, parseamos de novo aqui (é barato).
     const signed =
-      ((req as any).epicSigned as { kind: string; payload: Record<string, any> } | undefined) ??
-      parseEpicSigned(req.headers.authorization);
+      ((req as any).epicSigned as
+        | { kind: string; payload: Record<string, any>; payloadB64: string }
+        | undefined) ?? parseEpicSigned(req.headers.authorization);
 
     const params = parseQuery(req.url);
     const token = extractTokenFromRequest(req, params);
@@ -161,13 +164,28 @@ export const attachWebSocket = (server: http.Server): void => {
     // 1) Servidor dedicado (ticket mms-session)
     if (signed && signed.kind === "mms-session") {
       const p = signed.payload ?? {};
-      const sessionId = String(p.sessionId ?? p.session_id ?? "");
-      const accountId = String(p.accountId ?? p.sub ?? "server");
-      const bucketIds = String(p.bucketIds ?? p.bucketId ?? "");
-      const region = String(p.region ?? bucketIds.split(":")[2] ?? "NAE");
-      const playlist = String(p.playlist ?? "Playlist_DefaultSolo");
-      const maxPlayers = Number(p.maxPlayers ?? 100);
-      console.log(`[ws] conexão de SERVIDOR | session=${sessionId} | ${playlist} | ${region}`);
+      const tid = String(p.tid ?? p.ticketId ?? "");
+      const stored = getTicket(tid);
+      const sessionId = String(
+        p.sessionId ?? p.session_id ?? stored?.sessionId ?? ""
+      );
+      const accountId = String(p.accountId ?? p.sub ?? stored?.accountId ?? "server");
+      const bucketIds = String(p.bucketIds ?? p.bucketId ?? stored?.bucketId ?? "");
+      const region = String(
+        p.region ?? stored?.region ?? bucketIds.split(":")[2] ?? "NAE"
+      );
+      const playlist = String(
+        p.playlist ?? stored?.playlist ?? "Playlist_DefaultSolo"
+      );
+      const maxPlayers = Number(p.maxPlayers ?? stored?.maxPlayers ?? 100);
+      console.log(
+        `[ws] conexão de SERVIDOR | session=${sessionId} | ${playlist} | ${region}`
+      );
+      if (!sessionId) {
+        console.log("[ws] ticket de sessão sem sessionId — fechando");
+        ws.close(1008);
+        return;
+      }
       handleServerMatchmaker(ws, sessionId, accountId, playlist, region, maxPlayers);
       ws.on("close", () => activeConnections.delete(ws));
       return;
@@ -180,12 +198,21 @@ export const attachWebSocket = (server: http.Server): void => {
 
     if (signed && signed.kind === "mms-player") {
       const p = signed.payload ?? {};
-      accountId = accountId ?? (p.accountId ? String(p.accountId) : undefined);
-      const bucket = String(p.bucketId ?? "");
+      const tid = String(p.tid ?? p.ticketId ?? "");
+      const stored = getTicket(tid);
+      accountId =
+        accountId ??
+        (p.accountId ? String(p.accountId) : undefined) ??
+        stored?.accountId;
+      const bucket = String(p.bucketId ?? stored?.bucketId ?? "");
       const bucketParts = bucket.split(":");
-      region = String(p.region ?? bucketParts[2] ?? region);
-      playlist = String(p.playlist ?? bucketParts[3] ?? playlist);
-      console.log(`[ws] ticket mms-player | account=${accountId} | ${playlist} | ${region}`);
+      region = String(p.region ?? stored?.region ?? bucketParts[2] ?? region);
+      playlist = String(
+        p.playlist ?? stored?.playlist ?? bucketParts[3] ?? playlist
+      );
+      console.log(
+        `[ws] ticket mms-player | account=${accountId} | ${playlist} | ${region}`
+      );
     }
 
     if (!accountId) {
