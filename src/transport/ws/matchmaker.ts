@@ -71,10 +71,13 @@ export const handleServerMatchmaker = (
       return;
     }
     if (msg?.name === "AssignMatchResult" && msg.payload) {
+      const result = String(msg.payload.result);
       console.log(
-        `[mm] AssignMatchResult | session=${sessionId} | match=${msg.payload.matchId} | result=${msg.payload.result}`
+        `[mm] AssignMatchResult | session=${sessionId} | match=${msg.payload.matchId} | result=${result}`
       );
-      settleAssignResult(sessionId, msg.payload.matchId, String(msg.payload.result));
+      // "working" = ainda processando; só "ready"/"failed" fecham a atribuição
+      if (result === "working") return;
+      settleAssignResult(sessionId, msg.payload.matchId, result);
     }
   });
 
