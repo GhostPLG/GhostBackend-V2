@@ -42,7 +42,7 @@ const extractTokenFromRequest = (
   if (tokenParam) return tokenParam;
 
   const authHeader = req.headers.authorization;
-  if (authHeader) {
+  if (authHeader && !authHeader.startsWith("Epic-Signed ")) {
     const match = /^Bearer\s+(.+)$/i.exec(authHeader);
     if (match) return match[1];
   }
@@ -55,20 +55,24 @@ const extractTokenFromRequest = (
   return null;
 };
 
-/** Lê o ticket Epic-Signed <tipo> <payload> <assinatura> do header Authorization */
+/**
+ * Header do jogo: "Epic-Signed <ticketType> <payloadBase64> <signature>".
+ * O jogo pode mandar mais de um espaço entre os campos, então filtramos os vazios.
+ */
 const parseEpicSigned = (
   header?: string
-): { kind: string; payload: Record<string, any> } | null => {
+): { kind: string; payload: Record<string, any>; raw: string } | null => {
   if (!header || !header.startsWith("Epic-Signed ")) return null;
-  const parts = header.trim().split(/\s+/);
-  // Epic-Signed <ticketType> <payload> <signature>
+  const parts = header.trim().split(/\s+/).filter(Boolean);
+  // parts[0] = Epic-Signed, parts[1] = mms-session|mms-player, parts[2] = payload, parts[3] = signature
   const kind = parts[1];
   const payloadB64 = parts[2];
   if (!kind || !payloadB64) return null;
   try {
     const json = Buffer.from(payloadB64, "base64url").toString("utf8");
-    return { kind, payload: JSON.parse(json) };
-  } catch {
+    return { kind, payload: JSON.parse(json), raw: payloadB64 };
+  } catch (err) {
+    console.log(`[ws] Epic-Signed payload inválido (${kind}): ${err}`);
     return null;
   }
 };
@@ -101,7 +105,7 @@ export const attachWebSocket = (server: http.Server): void => {
         "[ws] upgrade | url:",
         info.req.url,
         "| auth:",
-        String(info.req.headers.authorization ?? "").slice(0, 40)
+        String(info.req.headers.authorization ?? "").slice(0, 60)
       );
 
       const signed = parseEpicSigned(info.req.headers.authorization);
@@ -130,6 +134,12 @@ export const attachWebSocket = (server: http.Server): void => {
     const protocol = req.headers["sec-websocket-protocol"];
     console.log("[ws] conexão | protocol:", protocol, "| url:", req.url);
 
+    // O verifyClient pode receber outra instância de req; se o header vier no req
+    // da conexão, parseamos de novo aqui (é barato).
+    const signed =
+      ((req as any).epicSigned as { kind: string; payload: Record<string, any> } | undefined) ??
+      parseEpicSigned(req.headers.authorization);
+
     const params = parseQuery(req.url);
     const token = extractTokenFromRequest(req, params);
     const wsAuth = token ? validateWebSocketToken(token) : null;
@@ -149,10 +159,6 @@ export const attachWebSocket = (server: http.Server): void => {
     activeConnections.add(ws);
 
     // 1) Servidor dedicado (ticket mms-session)
-    const signed = (req as any).epicSigned as
-      | { kind: string; payload: Record<string, any> }
-      | undefined;
-
     if (signed && signed.kind === "mms-session") {
       const p = signed.payload ?? {};
       const sessionId = String(p.sessionId ?? p.session_id ?? "");
@@ -179,6 +185,7 @@ export const attachWebSocket = (server: http.Server): void => {
       const bucketParts = bucket.split(":");
       region = String(p.region ?? bucketParts[2] ?? region);
       playlist = String(p.playlist ?? bucketParts[3] ?? playlist);
+      console.log(`[ws] ticket mms-player | account=${accountId} | ${playlist} | ${region}`);
     }
 
     if (!accountId) {
