@@ -9,6 +9,7 @@ import { oauthRouter } from "../transport/http/routes/oauth";
 import { accountRouter } from "../transport/http/routes/account";
 import { contentRouter } from "../transport/http/routes/content";
 import { mcpRouter } from "../transport/http/routes/mcp";
+import { dedicatedServerRouter } from "../transport/http/routes/dedicatedServer";
 import { matchmakingRouter } from "../transport/http/routes/matchmaking";
 import { attachWebSocket } from "../transport/ws";
 import { gameRouter } from "../transport/http/routes/game";
@@ -71,6 +72,7 @@ app.use(contentRouter);
 app.use(gameRouter);
 app.use(cloudstorageRouter);
 app.use(gameServerRouter);
+app.use(dedicatedServerRouter);
 app.use(mcpRouter);
 app.use(matchmakingRouter);
 
