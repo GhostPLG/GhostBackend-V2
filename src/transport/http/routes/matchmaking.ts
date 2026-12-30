@@ -97,6 +97,46 @@ export const normalizePlaylist = (p?: string): string => {
   return map[p.toLowerCase()] ?? p;
 };
 
+// ---------------------------------------------------------------------------------------
+// Uma GS por modo, cada uma em sua porta:
+//   GAME_SERVERS=7777:Playlist_DefaultSolo,7778:Playlist_DefaultDuo,7779:Playlist_DefaultSquad
+// A porta identifica o modo, e o modo identifica a porta: o jogador so cai na GS do
+// playlist que ele pediu. Sem GAME_SERVERS tudo cai no env (GS unica, como antes).
+// ---------------------------------------------------------------------------------------
+export interface GameServerEntry {
+  port: number;
+  playlist: string;
+  address: string;
+}
+
+const parseGameServers = (): GameServerEntry[] => {
+  const raw = (process.env.GAME_SERVERS ?? "").trim();
+  if (!raw) return [];
+  const entries: GameServerEntry[] = [];
+  for (const part of raw.split(",")) {
+    const [portText, playlistText] = part.split(":").map((s) => (s ?? "").trim());
+    const port = Number(portText);
+    if (!Number.isFinite(port) || port <= 0) continue;
+    entries.push({ port, playlist: normalizePlaylist(playlistText || undefined), address: env.gameServerIp });
+  }
+  return entries;
+};
+
+const GAME_SERVERS: GameServerEntry[] = parseGameServers();
+
+/** Playlist dona daquela porta, ou null quando a porta nao esta no mapa. */
+export const playlistForServerPort = (port: number): string | null => {
+  const found = GAME_SERVERS.find((s) => s.port === port);
+  return found ? found.playlist : null;
+};
+
+/** GS do modo: a que esta no mapa para esse playlist, senao a do env. */
+export const gameServerForPlaylist = (playlist?: string): GameServerEntry => {
+  const wanted = normalizePlaylist(playlist);
+  const found = GAME_SERVERS.find((s) => s.playlist.toLowerCase() === wanted.toLowerCase());
+  return found ?? { port: env.gameServerPort, playlist: wanted, address: env.gameServerIp };
+};
+
 export const regionsOverlap = (a: string, b: string): boolean => {
   const x = String(a || "").toUpperCase();
   const y = String(b || "").toUpperCase();
@@ -149,6 +189,11 @@ export const getTicket = (ticketId?: string): TicketRecord | undefined =>
   ticketId ? TICKETS.get(ticketId) : undefined;
 
 export const registerSession = (session: Record<string, any>): void => {
+  // A GS do modo sai do playlist: vale para a sessao criada pela rota e para a do
+  // fallback do matchmaker (que monta a sessao com os valores do env).
+  const server = gameServerForPlaylist(session.playlist);
+  session.serverAddress = server.address;
+  session.serverPort = server.port;
   SESSIONS.set(session.id, session);
 };
 
@@ -643,6 +688,9 @@ matchmakingRouter.put(
         if (k === "SESSIONKEY_s") session.sessionKey = String(v);
       }
     }
+    // A porta manda no modo: se ela esta no GAME_SERVERS, o update nao troca o playlist.
+    const fixedPlaylist = playlistForServerPort(Number(session.serverPort));
+    if (fixedPlaylist) session.playlist = fixedPlaylist;
     res.json(sessionPayload(session));
   }
 );
@@ -660,19 +708,38 @@ matchmakingRouter.post("/fortnite/api/matchmaking/session", (req, res) => {
   const body: Record<string, any> = req.body ?? {};
   const attrs: Record<string, any> = body.attributes ?? {};
 
+  // Diagnostico: mostra o que a GS manda ao abrir a sessao (porta, playlist, endereco).
+  console.log(`[mm] session create body: ${JSON.stringify(body).slice(0, 800)}`);
+
   const id: string = body.id && typeof body.id === "string" ? body.id : uuid().replace(/-/g, "");
   const region = String(
     attrs.REGION_s ?? body.region ?? req.cookies?.currentbuildUniqueId ?? "NAE"
   );
-  const playlist = normalizePlaylist(String(attrs.PLAYLISTNAME_s ?? body.playlist ?? "Playlist_DefaultSolo"));
+
+  // Porta que a GS informou (se informou): o mapa GAME_SERVERS decide o modo dela.
+  const reportedPort =
+    Number(
+      body.serverPort ??
+        body.port ??
+        body.serverport ??
+        attrs.SERVERPORT_i ??
+        attrs.SERVERPORT ??
+        attrs.PORT_i ??
+        0
+    ) || 0;
+  const byPort = reportedPort > 0 ? playlistForServerPort(reportedPort) : null;
+  const playlist =
+    byPort ?? normalizePlaylist(String(attrs.PLAYLISTNAME_s ?? body.playlist ?? "Playlist_DefaultSolo"));
+  const mapped = gameServerForPlaylist(playlist);
+  const serverPort = reportedPort > 0 ? reportedPort : mapped.port;
 
   const session: Record<string, any> = {
     id,
     ownerId: String(body.ownerId ?? "Server"),
     ownerName: String(body.ownerName ?? "Server"),
     serverName: String(body.serverName ?? `CoreV2 ${playlist}`),
-    serverAddress: env.gameServerIp,
-    serverPort: env.gameServerPort,
+    serverAddress: mapped.address,
+    serverPort,
     maxPublicPlayers: Number(body.maxPublicPlayers ?? 100),
     openPublicPlayers: Number(body.openPublicPlayers ?? 99),
     maxPrivatePlayers: Number(body.maxPrivatePlayers ?? 0),
@@ -691,7 +758,9 @@ matchmakingRouter.post("/fortnite/api/matchmaking/session", (req, res) => {
   };
 
   SESSIONS.set(id, session);
-  console.log(`[mm] sessão de servidor criada: ${id} | ${playlist} | ${region} | ${session.serverAddress}:${session.serverPort}`);
+  console.log(
+    `[mm] sessão de servidor criada: ${id} | ${playlist} | ${region} | ${mapped.address}:${serverPort} | porta=${reportedPort > 0 ? `informada pela GS (${reportedPort})` : `GAME_SERVERS (${mapped.port})`}`
+  );
 
   res.json(sessionPayload(session));
 });
