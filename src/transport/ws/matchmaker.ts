@@ -101,6 +101,7 @@ export const handleMatchmaker = (
   const ticketId = ctx?.ticketId ?? ticket?.ticketId ?? uuid().replace(/-/g, "");
   const normalizedPlaylist = normalizePlaylist(playlist || ctx?.playlist);
   const matchRegion = region || ctx?.region || "NAE";
+  const ticketBucket = ticket?.bucketId || "4774386:0:NAE:playlist_defaultsolo";
 
   let closed = false;
   ws.on("close", () => {
@@ -134,7 +135,6 @@ export const handleMatchmaker = (
 
     const matchId = uuid().replace(/-/g, "");
 
-    // espera por um servidor registrado (até 120s), mantendo o cliente vivo
     let server = findRegisteredServer(normalizedPlaylist, matchRegion);
     if (!server) {
       console.log(
@@ -159,20 +159,20 @@ export const handleMatchmaker = (
       if (server) {
         console.log(`[mm] servidor encontrado após espera: ${server.sessionId}`);
       }
+      if (closed) return;
     }
     if (closed) return;
 
     if (server) {
       send(ws, "StatusUpdate", { state: "SessionAssignment", matchId });
 
-      const bucketId = `${env.gameServerPort}:0:${matchRegion}:${normalizedPlaylist.toLowerCase()}`;
       const matchOptions = { "match.option.warmupRequiredPlayerCount": "1" };
 
       const assigned = awaitAssignResult(server.sessionId, matchId, 10_000);
 
       send(server.ws, "AssignMatch", {
         matchId,
-        bucketId: assignmentBucket(bucketId),
+        bucketId: assignmentBucket(ticketBucket),
         matchOptions,
         matchOptionsV2: matchOptions,
         teams: [[[accountId]]],
