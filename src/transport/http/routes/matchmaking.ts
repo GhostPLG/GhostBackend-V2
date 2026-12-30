@@ -70,7 +70,6 @@ setInterval(() => {
   cleanupSessions();
 }, 5 * 60 * 1000);
 
-/** Assina o payload base64url do ticket (HMAC-SHA256), como o jogo espera */
 const signPayload = (payloadB64: string): string =>
   createHmac("sha256", env.jwtSecret).update(payloadB64).digest("base64url");
 
@@ -446,6 +445,7 @@ matchmakingRouter.post(
   }
 );
 
+/** RegisterPlayers: o GS espera o payload da sessão na resposta */
 matchmakingRouter.post(
   "/fortnite/api/matchmaking/session/:sessionId/players",
   requireAuth,
@@ -462,8 +462,15 @@ matchmakingRouter.post(
       });
     }
 
-    console.log(`[mm] players atualizado | session=${req.params.sessionId}`);
-    res.status(204).end();
+    const body: any = req.body ?? {};
+    const list: string[] = Array.isArray(body.players) ? body.players : [];
+    if (!Array.isArray(session.players)) session.players = [];
+    for (const p of list) {
+      const id = typeof p === "string" ? p : String(p?.accountId ?? p?.id ?? "");
+      if (id && !session.players.includes(id)) session.players.push(id);
+    }
+    console.log(`[mm] players atualizado | session=${req.params.sessionId} | total=${session.players.length}`);
+    res.json(sessionPayload(session));
   }
 );
 
@@ -559,6 +566,24 @@ matchmakingRouter.post(
   (req, res) => {
     const session = SESSIONS.get(req.params.sessionId);
     if (!session) return res.status(204).end();
+    res.json(sessionPayload(session));
+  }
+);
+
+/** UpdateInternetSession (PUT) */
+matchmakingRouter.put(
+  "/fortnite/api/matchmaking/session/:sessionId",
+  (req, res) => {
+    const session = SESSIONS.get(req.params.sessionId);
+    if (!session) return res.status(204).end();
+    const body: any = req.body ?? {};
+    if (body?.attributes && typeof body.attributes === "object") {
+      for (const [k, v] of Object.entries(body.attributes)) {
+        if (k === "REGION_s") session.region = String(v);
+        if (k === "PLAYLISTNAME_s") session.playlist = normalizePlaylist(String(v));
+        if (k === "SESSIONKEY_s") session.sessionKey = String(v);
+      }
+    }
     res.json(sessionPayload(session));
   }
 );
