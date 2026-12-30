@@ -22,6 +22,8 @@ const send = (ws: WebSocket, name: string, payload: Record<string, unknown>): vo
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
+const SERVER_WAIT_MS = 30_000;
+
 /** Servidor dedicado conectado ao MMS */
 export const handleServerMatchmaker = (
   ws: WebSocket,
@@ -102,13 +104,23 @@ export const handleMatchmaker = (
     closed = true;
   });
 
+  const waitForServer = async () => {
+    const deadline = Date.now() + SERVER_WAIT_MS;
+    while (Date.now() < deadline && !closed) {
+      const found = findRegisteredServer(normalizedPlaylist, matchRegion);
+      if (found) return found;
+      await sleep(500);
+    }
+    return undefined;
+  };
+
   const run = async (): Promise<void> => {
     console.log(
       `[mm] nova conexão | account=${accountId} | ${normalizedPlaylist} | ${matchRegion}`
     );
 
     send(ws, "StatusUpdate", { state: "Connecting" });
-    await sleep(800);
+    await sleep(600);
     if (closed) return;
 
     send(ws, "StatusUpdate", {
@@ -116,7 +128,7 @@ export const handleMatchmaker = (
       totalPlayers: 1,
       connectedPlayers: 1,
     });
-    await sleep(1000);
+    await sleep(800);
     if (closed) return;
 
     send(ws, "StatusUpdate", {
@@ -125,17 +137,23 @@ export const handleMatchmaker = (
       queuedPlayers: 1,
       estimatedWaitSec: 0,
     });
-    await sleep(1000);
+    if (closed) return;
+
+    let server = findRegisteredServer(normalizedPlaylist, matchRegion);
+    let waited = false;
+    if (!server) {
+      console.log(`[mm] nenhum servidor registrado ainda — esperando até ${SERVER_WAIT_MS / 1000}s`);
+      server = await waitForServer();
+      waited = true;
+    }
     if (closed) return;
 
     const matchId = uuid().replace(/-/g, "");
-    const server = findRegisteredServer(normalizedPlaylist, matchRegion);
 
     if (server) {
-      // Pareamento real: pede ao servidor para assumir a partida e espera o AssignMatchResult
       send(ws, "StatusUpdate", { state: "SessionAssignment", matchId });
 
-      const bucketId = `${env.gameServerPort === 7777 ? "0" : "0"}:0:${matchRegion}:${normalizedPlaylist.toLowerCase()}`;
+      const bucketId = `${env.gameServerPort}:0:${matchRegion}:${normalizedPlaylist.toLowerCase()}`;
       const matchOptions = { "match.option.warmupRequiredPlayerCount": "1" };
 
       const assigned = awaitAssignResult(server.sessionId, matchId);
@@ -162,14 +180,13 @@ export const handleMatchmaker = (
           not_after: 0,
         });
         ws.close(1000);
-        // O servidor só inicia a partida quando o MMS fecha o socket dele
         setTimeout(() => {
-          if (server.ws.readyState === WebSocket.OPEN) server.ws.close(1000);
+          if (server && server.ws.readyState === WebSocket.OPEN) server.ws.close(1000);
         }, 200);
         return;
       }
 
-      console.log(`[mm] servidor ${server.sessionId} recusou match ${matchId}; usando sessão fictícia`);
+      console.log(`[mm] servidor ${server.sessionId} recusou match ${matchId}${waited ? " (após espera)" : ""}`);
     }
 
     // Fallback (sem servidor registrado): mantém o comportamento anterior
