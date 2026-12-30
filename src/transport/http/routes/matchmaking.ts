@@ -50,9 +50,11 @@ const TICKET_TTL = 3600_000;
 const SESSION_TTL = 7200_000;
 const WS_TICKET_BIND_TTL = 5 * 60_000;
 
-// Player bots do CoreV2 (CoreAthenaBotManager): quantidade, nivel e chance de briga bot vs bot
-const BOT_COUNT = Number(process.env.CORE_BOT_COUNT ?? 10);
-const BOT_LEVEL = Number(process.env.CORE_BOT_LEVEL ?? 5);
+// Player bots do CoreV2 (CoreAthenaBotManager): quantidade, nivel e chance de briga bot vs bot.
+// Atencao: o serverside aplica cap em 100 (capacidade da partida - jogadores conectados),
+// entao com 100 pedidos e 1 jogador entram 99 bots.
+const BOT_COUNT = Number(process.env.CORE_BOT_COUNT ?? 100);
+const BOT_LEVEL = Number(process.env.CORE_BOT_LEVEL ?? 8);
 const BOT_FIGHT_CHANCE = Number(process.env.CORE_BOT_FIGHTS ?? 30);
 const BOT_HEALTH = Number(process.env.CORE_BOT_HEALTH ?? 100);
 const BOT_SHIELD = Number(process.env.CORE_BOT_SHIELD ?? 0);
@@ -346,9 +348,9 @@ matchmakingRouter.get(
 );
 
 /**
- * Warmup do servidor dedicado. É o que liga os player bots do CoreV2 (CoreAthenaBotManager):
- * o `bots` não-nulo faz o Core criar os bots no warmup, que andam, pegam loot, lutam e contam
- * para quests. O servidor pergunta a cada 30s, depois a cada segundo até o bus sair, e mais uma
+ * Warmup do servidor dedicado. E o que liga os player bots do CoreV2 (CoreAthenaBotManager):
+ * o `bots` nao-nulo faz o Core criar os bots no warmup, que andam, pegam loot, lutam e contam
+ * para quests. O servidor pergunta a cada 30s, depois a cada segundo ate o bus sair, e mais uma
  * vez depois.
  */
 matchmakingRouter.post(
@@ -363,7 +365,7 @@ matchmakingRouter.post(
     const playlistName = body.playlistName ?? body.playlistId ?? null;
 
     console.log(
-      `[mm] warmup | phase=${phase} | secondsLeft=${body.secondsLeft} | players=${accountIds.length} | playlist=${playlistName} | session=${sessionId} | bots=${BOT_COUNT}`
+      `[mm] warmup | phase=${phase} | secondsLeft=${body.secondsLeft} | players=${accountIds.length} | playlist=${playlistName} | session=${sessionId} | bots=${BOT_COUNT} | level=${BOT_LEVEL}`
     );
 
     res.json({
