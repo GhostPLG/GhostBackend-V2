@@ -70,15 +70,9 @@ setInterval(() => {
   cleanupSessions();
 }, 5 * 60 * 1000);
 
-const signTicket = (ticketId: string, accountId: string): string => {
-  const payload = Buffer.from(
-    JSON.stringify({ tid: ticketId, sub: accountId, exp: Date.now() + TICKET_TTL })
-  ).toString("base64url");
-  const signature = createHmac("sha256", env.jwtSecret)
-    .update(payload)
-    .digest("base64url");
-  return `${payload}.${signature}`;
-};
+/** Assina o payload base64url do ticket (HMAC-SHA256), como o jogo espera */
+const signPayload = (payloadB64: string): string =>
+  createHmac("sha256", env.jwtSecret).update(payloadB64).digest("base64url");
 
 export const normalizePlaylist = (p?: string): string => {
   if (!p) return "Playlist_DefaultSolo";
@@ -259,8 +253,13 @@ matchmakingRouter.get(
       playlist: bucketPlaylist,
       accountId,
       ticketId,
+      tid: ticketId,
+      sub: accountId,
+      exp: Date.now() + TICKET_TTL,
       expiresAt: new Date(Date.now() + TICKET_TTL).toISOString(),
     };
+
+    const payloadB64 = Buffer.from(JSON.stringify(payloadObj)).toString("base64url");
 
     console.log(`[mm] ticket ${ticketId} | ${playlist} | ${region} | ${serviceUrl}`);
 
@@ -268,8 +267,8 @@ matchmakingRouter.get(
       serviceUrl,
       ticketType: "mms-player",
       ticketId,
-      payload: payloadObj,
-      signature: signTicket(ticketId, accountId),
+      payload: payloadB64,
+      signature: signPayload(payloadB64),
     });
   }
 );
@@ -310,23 +309,30 @@ matchmakingRouter.get(
 
     const serviceUrl = `ws://${env.publicHost}:${env.publicPort}`;
 
+    const payloadObj = {
+      bucketIds,
+      sessionId: session.id,
+      region,
+      playlist: normalizePlaylist(session.playlist),
+      accountId,
+      ticketId,
+      tid: ticketId,
+      sub: accountId,
+      exp: Date.now() + TICKET_TTL,
+      maxPlayers: Number(req.query.maxPlayers ?? session.maxPublicPlayers ?? 100),
+      expiresAt: new Date(Date.now() + TICKET_TTL).toISOString(),
+    };
+
+    const payloadB64 = Buffer.from(JSON.stringify(payloadObj)).toString("base64url");
+
     console.log(`[mm] ticket de sessao ${ticketId} | ${session.id} | ${bucketIds}`);
 
     res.json({
       serviceUrl,
       ticketType: "mms-session",
       ticketId,
-      payload: {
-        bucketIds,
-        sessionId: session.id,
-        region,
-        playlist: normalizePlaylist(session.playlist),
-        accountId,
-        ticketId,
-        maxPlayers: Number(req.query.maxPlayers ?? session.maxPublicPlayers ?? 100),
-        expiresAt: new Date(Date.now() + TICKET_TTL).toISOString(),
-      },
-      signature: signTicket(ticketId, accountId),
+      payload: payloadB64,
+      signature: signPayload(payloadB64),
     });
   }
 );
