@@ -18,9 +18,7 @@ import { gameServerRouter } from "../transport/http/routes/gameServer";
 import { PROFILE_IDS } from "../infrastructure/catalog/fortnite";
 import { profileLoader } from "../infrastructure/catalog/ProfileLoader";
 import { createConsecutiveLogFilter } from "../infrastructure/logging/consecutiveLogFilter";
-import { installBattlePassXpLootFix } from "../domain/profile/battlePassXpLootFix";
-
-installBattlePassXpLootFix();
+import { battlePassXpLootMiddleware } from "../transport/http/middleware/battlePassXpLoot";
 
 const app = express();
 const logRequest = createConsecutiveLogFilter();
@@ -68,6 +66,9 @@ app.use(cookieParser());
 
 // Limitar tentativas de login sem bloquear o tráfego normal do jogo.
 app.use(oauthLimiter);
+
+// Corrige a resposta dos perfis: XP de temporada também entra no lootList.
+app.use(battlePassXpLootMiddleware);
 
 app.use(oauthRouter);
 app.use(accountRouter);
