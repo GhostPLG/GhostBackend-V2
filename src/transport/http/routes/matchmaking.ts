@@ -50,9 +50,7 @@ const TICKET_TTL = 3600_000;
 const SESSION_TTL = 7200_000;
 const WS_TICKET_BIND_TTL = 5 * 60_000;
 
-// Player bots do CoreV2 (CoreAthenaBotManager): quantidade, nivel e chance de briga bot vs bot.
-// Atencao: o serverside aplica cap em 100 (capacidade da partida - jogadores conectados),
-// entao com 100 pedidos e 1 jogador entram 99 bots.
+// Player bots do CoreV2 (CoreAthenaBotManager)
 const BOT_COUNT = Number(process.env.CORE_BOT_COUNT ?? 100);
 const BOT_LEVEL = Number(process.env.CORE_BOT_LEVEL ?? 8);
 const BOT_FIGHT_CHANCE = Number(process.env.CORE_BOT_FIGHTS ?? 90);
@@ -98,10 +96,10 @@ export const normalizePlaylist = (p?: string): string => {
 };
 
 // ---------------------------------------------------------------------------------------
-// Uma GS por modo, cada uma em sua porta:
+// Uma GS por modo:
 //   GAME_SERVERS=7777:Playlist_DefaultSolo,7778:Playlist_DefaultDuo,7779:Playlist_DefaultSquad
-// A porta identifica o modo, e o modo identifica a porta: o jogador so cai na GS do
-// playlist que ele pediu. Sem GAME_SERVERS tudo cai no env (GS unica, como antes).
+// A GS informa a propria porta e o PLAYLISTID_i no corpo do session create; a porta decide o
+// modo quando ela esta no mapa, e o PLAYLISTID_i decide quando nao esta.
 // ---------------------------------------------------------------------------------------
 export interface GameServerEntry {
   port: number;
@@ -189,8 +187,6 @@ export const getTicket = (ticketId?: string): TicketRecord | undefined =>
   ticketId ? TICKETS.get(ticketId) : undefined;
 
 export const registerSession = (session: Record<string, any>): void => {
-  // A GS do modo sai do playlist: vale para a sessao criada pela rota e para a do
-  // fallback do matchmaker (que monta a sessao com os valores do env).
   const server = gameServerForPlaylist(session.playlist);
   session.serverAddress = server.address;
   session.serverPort = server.port;
@@ -392,12 +388,6 @@ matchmakingRouter.get(
   }
 );
 
-/**
- * Warmup do servidor dedicado. E o que liga os player bots do CoreV2 (CoreAthenaBotManager):
- * o `bots` nao-nulo faz o Core criar os bots no warmup, que andam, pegam loot, lutam e contam
- * para quests. O servidor pergunta a cada 30s, depois a cada segundo ate o bus sair, e mais uma
- * vez depois.
- */
 matchmakingRouter.post(
   "/fortnite/api/game/v2/matchmakingservice/warmup",
   (req, res) => {
@@ -688,7 +678,6 @@ matchmakingRouter.put(
         if (k === "SESSIONKEY_s") session.sessionKey = String(v);
       }
     }
-    // A porta manda no modo: se ela esta no GAME_SERVERS, o update nao troca o playlist.
     const fixedPlaylist = playlistForServerPort(Number(session.serverPort));
     if (fixedPlaylist) session.playlist = fixedPlaylist;
     res.json(sessionPayload(session));
@@ -708,7 +697,6 @@ matchmakingRouter.post("/fortnite/api/matchmaking/session", (req, res) => {
   const body: Record<string, any> = req.body ?? {};
   const attrs: Record<string, any> = body.attributes ?? {};
 
-  // Diagnostico: mostra o que a GS manda ao abrir a sessao (porta, playlist, endereco).
   console.log(`[mm] session create body: ${JSON.stringify(body).slice(0, 800)}`);
 
   const id: string = body.id && typeof body.id === "string" ? body.id : uuid().replace(/-/g, "");
@@ -716,7 +704,6 @@ matchmakingRouter.post("/fortnite/api/matchmaking/session", (req, res) => {
     attrs.REGION_s ?? body.region ?? req.cookies?.currentbuildUniqueId ?? "NAE"
   );
 
-  // Porta que a GS informou (se informou): o mapa GAME_SERVERS decide o modo dela.
   const reportedPort =
     Number(
       body.serverPort ??
@@ -727,9 +714,16 @@ matchmakingRouter.post("/fortnite/api/matchmaking/session", (req, res) => {
         attrs.PORT_i ??
         0
     ) || 0;
+
+  // O CoreV2 manda attributes.PLAYLISTID_i (2 solo, 10 duo, 9 squad) em vez de PLAYLISTNAME_s.
+  const reportedPlaylistId = attrs.PLAYLISTID_i ?? body.playlistId ?? null;
+  const byPlaylistId =
+    reportedPlaylistId !== null && reportedPlaylistId !== undefined
+      ? normalizePlaylist(String(reportedPlaylistId))
+      : null;
   const byPort = reportedPort > 0 ? playlistForServerPort(reportedPort) : null;
   const playlist =
-    byPort ?? normalizePlaylist(String(attrs.PLAYLISTNAME_s ?? body.playlist ?? "Playlist_DefaultSolo"));
+    byPort ?? byPlaylistId ?? normalizePlaylist(String(attrs.PLAYLISTNAME_s ?? body.playlist ?? "Playlist_DefaultSolo"));
   const mapped = gameServerForPlaylist(playlist);
   const serverPort = reportedPort > 0 ? reportedPort : mapped.port;
 
@@ -759,7 +753,7 @@ matchmakingRouter.post("/fortnite/api/matchmaking/session", (req, res) => {
 
   SESSIONS.set(id, session);
   console.log(
-    `[mm] sessão de servidor criada: ${id} | ${playlist} | ${region} | ${mapped.address}:${serverPort} | porta=${reportedPort > 0 ? `informada pela GS (${reportedPort})` : `GAME_SERVERS (${mapped.port})`}`
+    `[mm] sessão de servidor criada: ${id} | ${playlist} | ${region} | ${mapped.address}:${serverPort} | porta=${reportedPort > 0 ? `informada pela GS (${reportedPort})` : `GAME_SERVERS (${mapped.port})`} | playlistId=${reportedPlaylistId ?? "-"}`
   );
 
   res.json(sessionPayload(session));
