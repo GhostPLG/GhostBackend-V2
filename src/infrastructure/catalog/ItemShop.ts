@@ -111,14 +111,6 @@ const battlePassOffers: BattlePassCatalogOffer[] = [
   },
 ];
 
-/**
- * Ofertas de Battle Pass da Season 4. Preços e formato vindos das referências
- * (Core-Backend src/battlepass/season2.js): passe 950 (regular 1800), bundle
- * 2800 com 25 tiers (bundleTiers), tier avulso 150.
- * Os offerIds vêm de Config/battlepass_season4.json (LawinServer
- * responses/Athena/BattlePass/Season4.json).
- * displayAssetPath segue o padrão das seasons 2 e 6 (DA_BR_Season<N>_BattlePass).
- */
 const getSeason4BattlePassOffers = (season: number): BattlePassCatalogOffer[] => {
   const rewards = getBattlePassRewardTable(season);
   const offers: BattlePassCatalogOffer[] = [];
@@ -173,14 +165,6 @@ const getSeason4BattlePassOffers = (season: number): BattlePassCatalogOffer[] =>
   return offers;
 };
 
-/**
- * Ofertas de Battle Pass da Season 7 (7.00-7.40, CL-5046157).
- * offerIds: LawinServer responses/Athena/BattlePass/Season7.json.
- * Preços: Core-Backend (passe 950, bundle 2800, tier 150 - o tierOfferId
- * 64A3020B098841A7805EE257D68C554F é o BattlePassLevelOfferID da AthenaSeason7).
- * display assets: Core-Backend src/battlepass/season2.js (DA_BR_Season7_BattlePass,
- * DA_BR_Season7_BattlePassWithLevels).
- */
 const getSeason7BattlePassOffers = (season: number): BattlePassCatalogOffer[] => [
   {
     type: "battle_pass",
@@ -347,6 +331,7 @@ export const findCatalogOffer = (
 ): PurchasableCatalogOffer | undefined =>
   getCatalogOffers().find((offer) => offer.offerId === offerId) ??
   battlePassOffers.find((offer) => offer.offerId === offerId) ??
+  getBattlePassOffers(7).find((offer) => offer.offerId === offerId) ??
   getBattlePassOffers(4).find((offer) => offer.offerId === offerId) ??
   getBattlePassOffers(2).find((offer) => offer.offerId === offerId);
 
@@ -464,8 +449,6 @@ export const getItemShopCatalog = (season = 4) => {
         catalogEntries: featuredOffers.map(toCatalogEntry),
       },
       {
-        // A tela da loja da season / Buy Battle Pass do cliente lê esta storefront
-        // (Core-Backend src/store/seasonshop.js: StorefrontNames ["BRSeasonStorefront"]).
         name: "BRSeasonStorefront",
         catalogEntries: battlePassEntries,
       },
