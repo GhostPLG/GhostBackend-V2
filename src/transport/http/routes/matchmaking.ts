@@ -55,7 +55,7 @@ const WS_TICKET_BIND_TTL = 5 * 60_000;
 // entao com 100 pedidos e 1 jogador entram 99 bots.
 const BOT_COUNT = Number(process.env.CORE_BOT_COUNT ?? 100);
 const BOT_LEVEL = Number(process.env.CORE_BOT_LEVEL ?? 8);
-const BOT_FIGHT_CHANCE = Number(process.env.CORE_BOT_FIGHTS ?? 30);
+const BOT_FIGHT_CHANCE = Number(process.env.CORE_BOT_FIGHTS ?? 90);
 const BOT_HEALTH = Number(process.env.CORE_BOT_HEALTH ?? 100);
 const BOT_SHIELD = Number(process.env.CORE_BOT_SHIELD ?? 0);
 const BOT_QUESTS = (process.env.CORE_BOT_QUESTS ?? "true") === "true";
@@ -365,7 +365,7 @@ matchmakingRouter.post(
     const playlistName = body.playlistName ?? body.playlistId ?? null;
 
     console.log(
-      `[mm] warmup | phase=${phase} | secondsLeft=${body.secondsLeft} | players=${accountIds.length} | playlist=${playlistName} | session=${sessionId} | bots=${BOT_COUNT} | level=${BOT_LEVEL}`
+      `[mm] warmup | phase=${phase} | secondsLeft=${body.secondsLeft} | players=${accountIds.length} | playlist=${playlistName} | session=${sessionId} | bots=${BOT_COUNT} | level=${BOT_LEVEL} | fights=${BOT_FIGHT_CHANCE}%`
     );
 
     res.json({
