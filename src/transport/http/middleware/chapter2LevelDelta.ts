@@ -18,10 +18,8 @@ import { normalizeVariantUpdates } from "../../../domain/profile/variants";
  *     - pré-grava o estilo escolhido em `owned` do item (o comando recusa
  *       aplicar estilo que não esteja em owned).
  *
- * Os servidores de referência (LawinServer/Aphrodite) não validam o estilo
- * contra `owned`: gravam `activeVariants` direto no slot do locker. Aqui a
- * validação continua no commands.ts, então o middleware prepara o perfil para
- * ela passar.
+ * IMPORTANTE: este middleware é registrado no app (antes dos routers), então
+ * `req.params` está vazio. O accountId é extraído da URL.
  */
 
 const STAT = "statModified";
@@ -44,6 +42,14 @@ const CATEGORY_ALIASES: Record<string, string> = {
   contrail: "SkyDiveContrail",
   skydivecontrail: "SkyDiveContrail",
   musicpack: "MusicPack",
+};
+
+/** `/fortnite/api/game/v2/profile/<accountId>/client/...` → accountId. */
+const accountIdFromRequest = (req: Request): string => {
+  const fromParams = String(req.params?.accountId ?? "");
+  if (fromParams) return fromParams;
+  const match = /\/profile\/([^/]+)\//i.exec(req.originalUrl ?? req.url ?? "");
+  return match ? decodeURIComponent(match[1]) : "";
 };
 
 const hasStat = (changes: Array<Record<string, unknown>>, name: string): boolean =>
@@ -97,13 +103,12 @@ const normalizeStyleBody = (req: Request): void => {
  *  - garante slotIndex numérico (0 quando ausente);
  *  - se `itemToSlot` vier vazio/ausente, usa o item equipado no slot do locker;
  *  - grava o estilo escolhido em `owned` do item.
- * Loga o request para diagnóstico do erro "locker slot request is invalid".
  */
 const prepareStyleRequest = async (req: Request): Promise<void> => {
   const body = req.body;
   if (!isRecord(body)) return;
 
-  const accountId = String(req.params?.accountId ?? "");
+  const accountId = accountIdFromRequest(req);
   const doc = accountId
     ? await ProfileModel.findOne({ accountId, profileId: "athena" }).lean()
     : null;
@@ -112,16 +117,14 @@ const prepareStyleRequest = async (req: Request): Promise<void> => {
 
   if (typeof body.slotIndex !== "number") body.slotIndex = 0;
 
-  const category =
-    typeof body.category === "string" ? body.category : "";
+  const category = typeof body.category === "string" ? body.category : "";
 
   if (
     items &&
     (typeof body.itemToSlot !== "string" || body.itemToSlot.length === 0) &&
     category
   ) {
-    const lockerId =
-      typeof body.lockerItem === "string" ? body.lockerItem : "";
+    const lockerId = typeof body.lockerItem === "string" ? body.lockerItem : "";
     const locker =
       (lockerId && items[lockerId]) ||
       Object.values(items).find(
@@ -155,7 +158,7 @@ const prepareStyleRequest = async (req: Request): Promise<void> => {
     : [];
 
   console.log(
-    `[variants] locker request | account=${accountId} | category=${category || "-"}` +
+    `[variants] locker request | account=${accountId || "-"} | category=${category || "-"}` +
       ` | slotIndex=${body.slotIndex} | itemToSlot=${body.itemToSlot ?? "-"}` +
       ` | lockerItem=${body.lockerItem ?? "-"}` +
       ` | variants=${updates.map((u) => `${u.channel}.${u.active}`).join(",") || "-"}`
@@ -310,7 +313,7 @@ export const chapter2LevelDeltaMiddleware = (
           ` | loot=${lootTemplates.join(",") || "-"}`
       );
 
-      const accountId = String(req.params?.accountId ?? "");
+      const accountId = accountIdFromRequest(req);
       const applyLevelAndClaims = (): void => {
         ProfileModel.findOne({ accountId, profileId: "athena" })
           .lean()
