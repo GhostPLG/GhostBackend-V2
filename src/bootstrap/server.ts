@@ -24,6 +24,16 @@ import { chapter2LevelDeltaMiddleware } from "../transport/http/middleware/chapt
 
 const app = express();
 const logRequest = createConsecutiveLogFilter();
+
+const isLoopback = (value?: string): boolean => {
+  const address = String(value ?? "").toLowerCase();
+  return (
+    address === "::1" ||
+    address.startsWith("127.") ||
+    address.startsWith("::ffff:127.")
+  );
+};
+
 // Limiter mais restritivo para endpoints críticos
 const oauthLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -35,7 +45,11 @@ const oauthLimiter = rateLimit({
     originatingService: "any",
     intent: "prod",
   },
-  skip: (req) => req.path !== "/account/api/oauth/token",
+  // Só o /account/api/oauth/token é limitado, e nunca para loopback: a GS
+  // (127.0.0.1) pede token o tempo todo e tomava lockout de centenas de segundos.
+  skip: (req) =>
+    req.path !== "/account/api/oauth/token" ||
+    isLoopback(req.socket.remoteAddress),
   standardHeaders: true,
   legacyHeaders: false,
 });
