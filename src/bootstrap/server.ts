@@ -22,6 +22,7 @@ import { profileLoader } from "../infrastructure/catalog/ProfileLoader";
 import { createConsecutiveLogFilter } from "../infrastructure/logging/consecutiveLogFilter";
 import { battlePassXpLootMiddleware } from "../transport/http/middleware/battlePassXpLoot";
 import { chapter2LevelDeltaMiddleware } from "../transport/http/middleware/chapter2LevelDelta";
+import { warmupBotsMiddleware } from "../transport/http/middleware/warmupBots";
 
 const app = express();
 const logRequest = createConsecutiveLogFilter();
@@ -86,6 +87,9 @@ app.use(battlePassXpLootMiddleware);
 
 // Chapter 2: level/accountLevel no delta da compra, giftbox, estilos das skins.
 app.use(chapter2LevelDeltaMiddleware);
+
+// Warmup do matchmaking: bots.count vem do env (0 por padrão) na hora da resposta.
+app.use(warmupBotsMiddleware);
 
 app.use(oauthRouter);
 app.use(accountRouter);
