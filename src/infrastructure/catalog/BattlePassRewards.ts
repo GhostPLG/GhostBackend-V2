@@ -6,9 +6,9 @@ import type {
 } from "../../domain/profile/commands";
 
 /**
- * Recompensa de nivel de season (o `seasonRewards` do AthenaSeason<N>, os emblemas
- * de banner de 100/150/200/250/300 na 12.41): concedida ao alcancar `level`, que é
- * o nivel de season e nao o tier do passe.
+ * Recompensa de nível de season (o `seasonRewards` do AthenaSeason<N>, os emblemas
+ * de banner de 100/150/200/250/300 na 12.41): concedida ao alcançar `level`, que é
+ * o nível de season e não o tier do passe.
  */
 export interface BattlePassSeasonReward {
   level: number;
@@ -16,7 +16,7 @@ export interface BattlePassSeasonReward {
 }
 
 /**
- * O que o loader entrega: o contrato BattlePassRewardTable mais os campos que so
+ * O que o loader entrega: o contrato BattlePassRewardTable mais os campos que só
  * existem em seasons XP-only (12.x).
  */
 export interface BattlePassRewardConfig extends BattlePassRewardTable {
@@ -25,6 +25,14 @@ export interface BattlePassRewardConfig extends BattlePassRewardTable {
   numBookLevels: number;
   numSeasonLevels: number;
 }
+
+/**
+ * Na 12.x (passe XP-only, `xpOnlySeason: true`) não existe Battle Star: o tier do
+ * passe acompanha o nível de season, não um contador de estrelas. Devolver um
+ * limiar inatingível desliga o avanço de tier por estrela no grantBattlePassStars
+ * sem precisar mexer no commands.ts.
+ */
+const STAR_THRESHOLD_DISABLED = 2_000_000_000;
 
 const configPath = (season: number) =>
   path.join(
@@ -95,7 +103,7 @@ const validateSeasonXpCurve = (
 /**
  * `seasonRewards`: [{ level, rewards: [{ templateId, quantity }] }] no build.
  * Vira [{ level, rewards: { templateId: quantity } }] para reusar o tipo de tier
- * que o commands.ts ja concede (grantItem). Ordenado por level.
+ * que o commands.ts já concede (grantItem). Ordenado por level.
  */
 const validateSeasonRewards = (value: unknown): BattlePassSeasonReward[] => {
   if (value === undefined) return [];
@@ -238,17 +246,21 @@ export const getBattlePassRewardTable = (
     parsed.seasonXpToNextLevel,
     season
   );
+  const xpOnlySeason = parsed.xpOnlySeason === true;
 
   return {
     ...(typeof battleBundleOfferId === "string" ? { battleBundleOfferId } : {}),
     battlePassOfferId,
     tierOfferId,
-    battleStarsPerTier,
+    // Season XP-only não tem Battle Star: o tier sobe com o nível de season.
+    battleStarsPerTier: xpOnlySeason
+      ? STAR_THRESHOLD_DISABLED
+      : battleStarsPerTier,
     seasonXpToNextLevel,
     paidRewards,
     freeRewards,
     seasonRewards: validateSeasonRewards(parsed.seasonRewards),
-    xpOnlySeason: parsed.xpOnlySeason === true,
+    xpOnlySeason,
     numBookLevels: parsePositiveInteger(
       parsed.numBookLevels,
       paidRewards.length
