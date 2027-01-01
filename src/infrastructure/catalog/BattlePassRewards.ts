@@ -5,6 +5,27 @@ import type {
   BattlePassRewardTier,
 } from "../../domain/profile/commands";
 
+/**
+ * Recompensa de nivel de season (o `seasonRewards` do AthenaSeason<N>, os emblemas
+ * de banner de 100/150/200/250/300 na 12.41): concedida ao alcancar `level`, que é
+ * o nivel de season e nao o tier do passe.
+ */
+export interface BattlePassSeasonReward {
+  level: number;
+  rewards: BattlePassRewardTier;
+}
+
+/**
+ * O que o loader entrega: o contrato BattlePassRewardTable mais os campos que so
+ * existem em seasons XP-only (12.x).
+ */
+export interface BattlePassRewardConfig extends BattlePassRewardTable {
+  seasonRewards: BattlePassSeasonReward[];
+  xpOnlySeason: boolean;
+  numBookLevels: number;
+  numSeasonLevels: number;
+}
+
 const configPath = (season: number) =>
   path.join(
     __dirname,
@@ -72,6 +93,69 @@ const validateSeasonXpCurve = (
 };
 
 /**
+ * `seasonRewards`: [{ level, rewards: [{ templateId, quantity }] }] no build.
+ * Vira [{ level, rewards: { templateId: quantity } }] para reusar o tipo de tier
+ * que o commands.ts ja concede (grantItem). Ordenado por level.
+ */
+const validateSeasonRewards = (value: unknown): BattlePassSeasonReward[] => {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    throw new Error("seasonRewards must be an array");
+  }
+
+  return value
+    .map((entry, index) => {
+      if (!isRecord(entry)) {
+        throw new Error(`seasonRewards[${index}] must be an object`);
+      }
+      const level = entry.level;
+      if (
+        typeof level !== "number" ||
+        !Number.isSafeInteger(level) ||
+        level < 1
+      ) {
+        throw new Error(`Invalid seasonRewards[${index}].level`);
+      }
+      const rewardsList = entry.rewards;
+      if (!Array.isArray(rewardsList) || rewardsList.length === 0) {
+        throw new Error(
+          `seasonRewards[${index}].rewards must be a non-empty array`
+        );
+      }
+
+      const rewards: BattlePassRewardTier = {};
+      rewardsList.forEach((reward, rewardIndex) => {
+        if (!isRecord(reward)) {
+          throw new Error(
+            `seasonRewards[${index}].rewards[${rewardIndex}] must be an object`
+          );
+        }
+        const templateId = reward.templateId;
+        const quantity = reward.quantity;
+        if (
+          typeof templateId !== "string" ||
+          templateId.length === 0 ||
+          typeof quantity !== "number" ||
+          !Number.isSafeInteger(quantity) ||
+          quantity <= 0
+        ) {
+          throw new Error(
+            `Invalid seasonRewards[${index}].rewards[${rewardIndex}]`
+          );
+        }
+        rewards[templateId] = (rewards[templateId] ?? 0) + quantity;
+      });
+      return { level, rewards };
+    })
+    .sort((a, b) => a.level - b.level);
+};
+
+const parsePositiveInteger = (value: unknown, fallback: number): number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? value
+    : fallback;
+
+/**
  * Tabela placeholder usada quando Config/battlepass_seasonN.json não existe.
  *
  * A validação do loader exige ao menos 1 tier e uma curva de XP não vazia, então
@@ -83,7 +167,7 @@ const validateSeasonXpCurve = (
 const PLACEHOLDER_TIER_COUNT = 100;
 const PLACEHOLDER_XP_PER_LEVEL = 1000;
 
-const buildPlaceholderTable = (season: number): BattlePassRewardTable => ({
+const buildPlaceholderTable = (season: number): BattlePassRewardConfig => ({
   battlePassOfferId: `Placeholder_Season${season}_BattlePass`,
   tierOfferId: `Placeholder_Season${season}_BattlePass_Tier`,
   battleStarsPerTier: 1,
@@ -93,11 +177,15 @@ const buildPlaceholderTable = (season: number): BattlePassRewardTable => ({
   ),
   paidRewards: Array.from({ length: PLACEHOLDER_TIER_COUNT }, () => ({})),
   freeRewards: Array.from({ length: PLACEHOLDER_TIER_COUNT }, () => ({})),
+  seasonRewards: [],
+  xpOnlySeason: false,
+  numBookLevels: PLACEHOLDER_TIER_COUNT,
+  numSeasonLevels: PLACEHOLDER_TIER_COUNT + 1,
 });
 
 export const getBattlePassRewardTable = (
   season: number
-): BattlePassRewardTable => {
+): BattlePassRewardConfig => {
   if (!Number.isSafeInteger(season) || season < 1) {
     throw new Error(`Invalid Battle Pass season: ${season}`);
   }
@@ -146,16 +234,28 @@ export const getBattlePassRewardTable = (
     throw new Error("paidRewards and freeRewards must have the same number of levels");
   }
 
+  const seasonXpToNextLevel = validateSeasonXpCurve(
+    parsed.seasonXpToNextLevel,
+    season
+  );
+
   return {
     ...(typeof battleBundleOfferId === "string" ? { battleBundleOfferId } : {}),
     battlePassOfferId,
     tierOfferId,
     battleStarsPerTier,
-    seasonXpToNextLevel: validateSeasonXpCurve(
-      parsed.seasonXpToNextLevel,
-      season
-    ),
+    seasonXpToNextLevel,
     paidRewards,
     freeRewards,
+    seasonRewards: validateSeasonRewards(parsed.seasonRewards),
+    xpOnlySeason: parsed.xpOnlySeason === true,
+    numBookLevels: parsePositiveInteger(
+      parsed.numBookLevels,
+      paidRewards.length
+    ),
+    numSeasonLevels: parsePositiveInteger(
+      parsed.numSeasonLevels,
+      seasonXpToNextLevel.length + 1
+    ),
   };
 };
