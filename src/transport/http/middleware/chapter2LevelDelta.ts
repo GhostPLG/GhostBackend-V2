@@ -1,20 +1,19 @@
 import { Request, Response, NextFunction } from "express";
 import { ProfileModel } from "../../../infrastructure/persistence/schemas/profile";
 import { getBattlePassRewardTable } from "../../../infrastructure/catalog/BattlePassRewards";
+import { normalizeVariantUpdates } from "../../../domain/profile/variants";
 
 /**
- * Chapter 2 (12.x, `xpOnlySeason: true`): não existe Battle Star — o tier do passe
- * É o nível de season. Comprar tier grava `book_level` no comando, mas o nível só
- * era sincronizado depois, no save do perfil. O handler devolve
- * `result.athenaChanges` no `multiUpdate`, e esse array não tinha
- * `level`/`accountLevel`/`xp`: aqui eles entram na resposta.
+ * Middleware do Chapter 2 (12.x). Faz três correções que o commands.ts não faz:
  *
- * Também:
- *  - grava as chaves faltantes de `battle_pass_rewards_granted` dos tiers já
- *    superados (senão o reconcile re-concede o tier e o gift box repete itens);
- *  - normaliza o corpo do RemoveGiftBox: o cliente 12.41 manda `giftBoxItemIds`
- *    (array), e o comando só lê `giftBoxItemId` (string). Sem isso a caixa nunca
- *    é removida (rvn não sobe) e o jogo volta a mostrar a mesma caixa.
+ *  1. Compra de tier/passe: injeta `level`/`accountLevel`/`xp` no delta do athena
+ *     e grava as chaves faltantes de `battle_pass_rewards_granted` (senão o
+ *     reconcile re-concede o tier e o gift box repete itens).
+ *  2. RemoveGiftBox: o cliente 12.41 manda `giftBoxItemIds` (array) e o comando
+ *     só lê `giftBoxItemId` (string) — sem isso a caixa nunca é removida.
+ *  3. Estilos das skins: o cliente manda `variantUpdates` com os nomes completos
+ *     (`Cosmetics.Variant.Channel.Material` / `Cosmetics.Variant.Property.Mat2`)
+ *     e o perfil guarda os tags curtos; aqui os nomes são reduzidos.
  */
 
 const STAT = "statModified";
@@ -35,12 +34,6 @@ const pushStat = (
 const isRecord = (value: unknown): value is Record<string, any> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/**
- * O cliente 12.41 manda `{ giftBoxItemIds: ["id", ...] }` (e em versões antigas
- * `{ giftBoxItemId: "id" }`). O comando removeGiftBox só conhece a forma string,
- * então copiamos o primeiro id para `giftBoxItemId`. Quando vêm vários ids, os
- * demais são removidos aqui mesmo do perfil depois da resposta do handler.
- */
 const normalizeRemoveGiftBoxBody = (req: Request): string[] => {
   const body = req.body;
   if (!isRecord(body)) return [];
@@ -55,6 +48,15 @@ const normalizeRemoveGiftBoxBody = (req: Request): string[] => {
   return ids;
 };
 
+/** Reduz os nomes dos estilos do body (SetCosmeticLockerSlot / EquipBattleRoyaleCustomization). */
+const normalizeStyleBody = (req: Request): void => {
+  const body = req.body;
+  if (!isRecord(body)) return;
+  if (Array.isArray(body.variantUpdates)) {
+    body.variantUpdates = normalizeVariantUpdates(body.variantUpdates);
+  }
+};
+
 export const chapter2LevelDeltaMiddleware = (
   req: Request,
   res: Response,
@@ -65,6 +67,19 @@ export const chapter2LevelDeltaMiddleware = (
   if (path.includes("removegiftbox")) {
     try {
       normalizeRemoveGiftBoxBody(req);
+    } catch {
+      // nunca derruba a requisição
+    }
+    next();
+    return;
+  }
+
+  if (
+    path.includes("setcosmeticlockerslot") ||
+    path.includes("equipbattleroyalecustomization")
+  ) {
+    try {
+      normalizeStyleBody(req);
     } catch {
       // nunca derruba a requisição
     }
