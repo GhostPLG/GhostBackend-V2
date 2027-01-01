@@ -30,9 +30,9 @@ const setStatChange = (
 };
 
 /**
- * Uma recompensa de tier que NÃO mora no inventário do athena: `Currency:` vai
- * para o common_core (grantItem manda MtxGiveaway para lá), `AccountResource:`
- * é contador de stat. Não servem para decidir se o tier já foi entregue.
+ * Recompensa que não vive no inventário do athena: `Currency:`/`AccountResource:`
+ * saem para o common_core ou viram stat — não servem para decidir se o tier já
+ * foi entregue.
  */
 const NOT_IN_ATHENA = /^(currency|accountresource):/i;
 
@@ -40,10 +40,16 @@ const NOT_IN_ATHENA = /^(currency|accountresource):/i;
  * Repara o atributo `battle_pass_rewards_granted` (chaves `season:trilha:tier`
  * usadas pelo reconcile para não conceder duas vezes).
  *
- * No Chapter 2 (passe XP-only) a recompensa de tier é concedida sozinha assim que
- * o tier é alcançado: todo tier abaixo do book_level já foi entregue e tem de
- * estar marcado. Se a chave faltar, o reconcile re-concede o tier e os itens
- * voltam para o gift box a cada compra.
+ * No Chapter 2 a recompensa de tier é concedida sozinha conforme o tier sobe.
+ * Se a chave de um tier já entregue estiver faltando, o reconcile re-concede
+ * aquele tier e os itens voltam para o gift box a cada compra.
+ *
+ * Regra:
+ *  - tier abaixo do book_level: já foi entregue por definição → marca;
+ *  - tier igual ao book_level: marca se pelo menos uma recompensa de cosmético
+ *    dele já está no inventário (evita marcar perfil novo, que ainda vai
+ *    receber o tier 1 pelo reconcile).
+ * Marcar não concede nem remove item nenhum.
  */
 const repairRewardClaims = (
   profile: Profile,
@@ -87,11 +93,11 @@ const repairRewardClaims = (
       const templateIds = Object.keys(tier).filter(
         (templateId) => !NOT_IN_ATHENA.test(templateId)
       );
-      const allOwned =
-        templateIds.length === 0 ||
-        templateIds.every((templateId) => owned.has(templateId.toLowerCase()));
+      const anyOwned = templateIds.some((templateId) =>
+        owned.has(templateId.toLowerCase())
+      );
       const belowCurrentTier = level < bookLevel;
-      if (!belowCurrentTier && !allOwned) continue;
+      if (!belowCurrentTier && !anyOwned && templateIds.length > 0) continue;
       claims.push(key);
       claimed.add(key);
       added += 1;
