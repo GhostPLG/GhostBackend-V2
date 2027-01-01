@@ -34,14 +34,13 @@ const setStatChange = (
  * `season:trilha:tier` que o reconcile usa para não conceder duas vezes).
  *
  * Sintoma que isso resolve: ao comprar um tier, o reconcile varre 1..book_level
- * e re-concede o que não estiver nas chaves — se a chave de um tier já concedido
- * estiver faltando (por perfil antigo ou gravação perdida), os itens daquele
- * tier voltam para o gift box.
+ * e re-concede tudo o que não estiver nas chaves — se a chave de um tier já
+ * concedido estiver faltando, os itens daquele tier voltam para o gift box.
  *
- * A regra: para todo tier ATÉ o book_level, se todas as recompensas daquele
- * tier já estão no inventário do perfil, a chave de claim é adicionada (não
- * concede nada, só marca como reclamado). Tier com item faltando NÃO é
- * marcado — aí o reconcile concede o que falta, como deve.
+ * Regra: para todo tier até o book_level, se TODAS as recompensas daquele tier
+ * já estão no inventário, a chave de claim é adicionada (só marca, não concede
+ * nada). Tier com item faltando não é marcado — aí o reconcile concede o que
+ * falta, como deve.
  */
 const repairRewardClaims = (
   profile: Profile,
@@ -51,7 +50,7 @@ const repairRewardClaims = (
   },
   season: number,
   changes: ProfileChange[]
-): void => {
+): boolean => {
   const attributes = profile.stats.attributes;
   const rawClaims = attributes[REWARD_CLAIMS_ATTRIBUTE];
   const claims: string[] = Array.isArray(rawClaims)
@@ -60,15 +59,16 @@ const repairRewardClaims = (
   const claimed = new Set(claims);
 
   const bookLevel = Number(attributes.book_level ?? 1);
-  if (!Number.isSafeInteger(bookLevel) || bookLevel < 1) return;
+  if (!Number.isSafeInteger(bookLevel) || bookLevel < 1) return false;
 
   const owned = new Set(
     Object.values(profile.items).map((item) => item.templateId.toLowerCase())
   );
 
-  const tracks: Array<{ name: "free" | "paid"; tiers: Array<Record<string, number>> }> = [
-    { name: "free", tiers: table.freeRewards },
-  ];
+  const tracks: Array<{
+    name: "free" | "paid";
+    tiers: Array<Record<string, number>>;
+  }> = [{ name: "free", tiers: table.freeRewards }];
   if (attributes.book_purchased === true) {
     tracks.push({ name: "paid", tiers: table.paidRewards });
   }
@@ -94,14 +94,36 @@ const repairRewardClaims = (
 
   if (added) {
     attributes[REWARD_CLAIMS_ATTRIBUTE] = claims;
-    setStatChange(changes, REWARD_CLAIMS_ATTRIBUTE, claims);
+    if (changes.length >= 0 && arguments.length >= 4) {
+      setStatChange(changes, REWARD_CLAIMS_ATTRIBUTE, claims);
+    }
   }
+  return added;
 };
 
 export class ProfileRepository {
   async load(accountId: string, profileId: string): Promise<Profile> {
     const doc = await ProfileModel.findOne({ accountId, profileId }).lean();
-    if (doc) return doc.data as unknown as Profile;
+    if (doc) {
+      const loaded = doc.data as unknown as Profile;
+      // O reconcile da compra roda sobre o perfil carregado: se um tier já
+      // possuído estiver sem a chave de claim, ele re-concederia os itens.
+      // Repara aqui, em memória, antes de qualquer comando usar o perfil.
+      if (profileId === "athena") {
+        const season = Number(loaded.stats?.attributes?.season_num);
+        if (Number.isSafeInteger(season) && season >= 1) {
+          try {
+            const table = getBattlePassRewardTable(season);
+            if (table.xpOnlySeason === true) {
+              repairRewardClaims(loaded, table, season, [] as ProfileChange[]);
+            }
+          } catch {
+            // nunca derruba o load
+          }
+        }
+      }
+      return loaded;
+    }
 
     const created = emptyProfile(accountId, profileId);
     await ProfileModel.create({
@@ -232,8 +254,6 @@ export class ProfileRepository {
         setStatChange(changes, "book_xp", 0);
       }
 
-      // Repara claims antes de reconciliar: tier cujos itens já estão no
-      // perfil não pode voltar para o gift box.
       repairRewardClaims(working, table, season, changes);
 
       grantSeasonRewardsForLevel(
