@@ -238,8 +238,18 @@ export const getBattlePassRewardTable = (
 
   const paidRewards = validateRewardTiers(parsed.paidRewards, "paidRewards");
   const freeRewards = validateRewardTiers(parsed.freeRewards, "freeRewards");
-  if (paidRewards.length !== freeRewards.length) {
-    throw new Error("paidRewards and freeRewards must have the same number of levels");
+  // As duas trilhas têm de ter o mesmo número de tiers (o book_level indexa as
+  // duas). Em vez de derrubar o QueryProfile do athena, a menor é completada
+  // com tiers vazios: o passe abre e só o tier sem par fica sem recompensa.
+  const tierCount = Math.max(paidRewards.length, freeRewards.length);
+  while (paidRewards.length < tierCount) paidRewards.push({});
+  while (freeRewards.length < tierCount) freeRewards.push({});
+  if (tierCount > 100) {
+    console.warn(
+      `[catalog] battlepass_season${season}: ${tierCount} tiers (> 100); truncando em 100`
+    );
+    paidRewards.length = 100;
+    freeRewards.length = 100;
   }
 
   const seasonXpToNextLevel = validateSeasonXpCurve(
