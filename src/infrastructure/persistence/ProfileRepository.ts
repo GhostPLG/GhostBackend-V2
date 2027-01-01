@@ -33,13 +33,13 @@ const setStatChange = (
  * Repara o atributo `battle_pass_rewards_granted` (chaves `season:trilha:tier`
  * usadas pelo reconcile para não conceder duas vezes).
  *
- * Sintoma que resolve: ao comprar um tier, o reconcile varre 1..book_level e
- * re-concede tudo o que não estiver nas chaves — se a chave de um tier já
- * concedido estiver faltando, os itens daquele tier voltam para o gift box.
+ * No Chapter 2 (passe XP-only) a recompensa de tier é concedida sozinha assim que
+ * o tier é alcançado — logo, todo tier ABAIXO do book_level já foi entregue e
+ * tem de estar marcado como reclamado. Se a chave faltar, o reconcile re-concede
+ * aquele tier e os itens voltam para o gift box a cada compra.
  *
- * Regra: para todo tier até o book_level, se TODAS as recompensas já estão no
- * inventário, a chave de claim é adicionada (só marca, não concede nada).
- * Tier com item faltando não é marcado — aí o reconcile concede o que falta.
+ * Regra: marca todos os tiers < book_level, e o tier == book_level se todas as
+ * suas recompensas já estiverem no inventário. Marcar não concede item nenhum.
  */
 const repairRewardClaims = (
   profile: Profile,
@@ -49,7 +49,7 @@ const repairRewardClaims = (
   },
   season: number,
   changes?: ProfileChange[]
-): boolean => {
+): number => {
   const attributes = profile.stats.attributes;
   const rawClaims = attributes[REWARD_CLAIMS_ATTRIBUTE];
   const claims: string[] = Array.isArray(rawClaims)
@@ -58,7 +58,7 @@ const repairRewardClaims = (
   const claimed = new Set(claims);
 
   const bookLevel = Number(attributes.book_level ?? 1);
-  if (!Number.isSafeInteger(bookLevel) || bookLevel < 1) return false;
+  if (!Number.isSafeInteger(bookLevel) || bookLevel < 1) return 0;
 
   const owned = new Set(
     Object.values(profile.items).map((item) => item.templateId.toLowerCase())
@@ -72,7 +72,7 @@ const repairRewardClaims = (
     tracks.push({ name: "paid", tiers: table.paidRewards });
   }
 
-  let added = false;
+  let added = 0;
   for (const track of tracks) {
     const last = Math.min(bookLevel, track.tiers.length);
     for (let level = 1; level <= last; level += 1) {
@@ -84,14 +84,16 @@ const repairRewardClaims = (
       const allOwned =
         templateIds.length === 0 ||
         templateIds.every((templateId) => owned.has(templateId.toLowerCase()));
-      if (!allOwned) continue;
+      // tier abaixo do atual: já foi concedido pelo próprio reconcile
+      const belowCurrentTier = level < bookLevel;
+      if (!belowCurrentTier && !allOwned) continue;
       claims.push(key);
       claimed.add(key);
-      added = true;
+      added += 1;
     }
   }
 
-  if (added) {
+  if (added > 0) {
     attributes[REWARD_CLAIMS_ATTRIBUTE] = claims;
     if (changes) setStatChange(changes, REWARD_CLAIMS_ATTRIBUTE, claims);
   }
@@ -104,7 +106,7 @@ export class ProfileRepository {
     if (doc) {
       const loaded = doc.data as unknown as Profile;
       // O reconcile da compra roda sobre o perfil carregado: se um tier já
-      // possuído estiver sem a chave de claim, ele re-concederia os itens.
+      // concedido estiver sem a chave de claim, ele re-concederia os itens.
       // Repara aqui, em memória, antes de qualquer comando usar o perfil.
       if (profileId === "athena") {
         const season = Number(loaded.stats?.attributes?.season_num);
@@ -112,7 +114,12 @@ export class ProfileRepository {
           try {
             const table = getBattlePassRewardTable(season);
             if (table.xpOnlySeason === true) {
-              repairRewardClaims(loaded, table, season);
+              const repaired = repairRewardClaims(loaded, table, season);
+              if (repaired > 0) {
+                console.log(
+                  `[ch2][claims] ${repaired} tier(s) marcados como reclamados | account=${accountId} | tier=${loaded.stats.attributes.book_level}`
+                );
+              }
             }
           } catch {
             // nunca derruba o load
