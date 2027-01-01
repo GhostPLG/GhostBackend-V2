@@ -9,6 +9,7 @@ import { oauthRouter } from "../transport/http/routes/oauth";
 import { accountRouter } from "../transport/http/routes/account";
 import { contentRouter } from "../transport/http/routes/content";
 import { mcpRouter } from "../transport/http/routes/mcp";
+import { loadoutsRouter } from "../transport/http/routes/loadouts";
 import { dedicatedServerRouter } from "../transport/http/routes/dedicatedServer";
 import { matchmakingRouter } from "../transport/http/routes/matchmaking";
 import { attachWebSocket } from "../transport/ws";
@@ -68,7 +69,7 @@ app.use(oauthLimiter);
 // Corrige a resposta dos perfis: XP de temporada também entra no lootList.
 app.use(battlePassXpLootMiddleware);
 
-// Chapter 2: level/accountLevel no delta da compra de tier do passe.
+// Chapter 2: level/accountLevel no delta da compra, giftbox, estilos das skins.
 app.use(chapter2LevelDeltaMiddleware);
 
 app.use(oauthRouter);
@@ -78,6 +79,9 @@ app.use(gameRouter);
 app.use(cloudstorageRouter);
 app.use(gameServerRouter);
 app.use(dedicatedServerRouter);
+// Presets do locker (CopyCosmeticLoadout etc.) precisam vir ANTES do mcpRouter,
+// que tem a rota genérica /:command que responderia delta vazio.
+app.use(loadoutsRouter);
 app.use(mcpRouter);
 app.use(matchmakingRouter);
 
