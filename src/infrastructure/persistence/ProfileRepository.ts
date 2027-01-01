@@ -13,6 +13,7 @@ import {
 } from "../../domain/profile/commands";
 
 const REWARD_CLAIMS_ATTRIBUTE = "battle_pass_rewards_granted";
+const BATTLE_PASS_GIFTBOX = "giftbox:gb_battlepass";
 
 const setStatChange = (
   changes: ProfileChange[],
@@ -43,13 +44,6 @@ const NOT_IN_ATHENA = /^(currency|accountresource):/i;
  * No Chapter 2 a recompensa de tier é concedida sozinha conforme o tier sobe.
  * Se a chave de um tier já entregue estiver faltando, o reconcile re-concede
  * aquele tier e os itens voltam para o gift box a cada compra.
- *
- * Regra:
- *  - tier abaixo do book_level: já foi entregue por definição → marca;
- *  - tier igual ao book_level: marca se pelo menos uma recompensa de cosmético
- *    dele já está no inventário (evita marcar perfil novo, que ainda vai
- *    receber o tier 1 pelo reconcile).
- * Marcar não concede nem remove item nenhum.
  */
 const repairRewardClaims = (
   profile: Profile,
@@ -111,11 +105,41 @@ const repairRewardClaims = (
   return added;
 };
 
+/**
+ * Remove os `Giftbox:GB_BattlePass` pendentes do perfil de moeda.
+ *
+ * A caixa é só a notificação visual: as recompensas já foram creditadas direto
+ * no perfil athena (`grantItem`). Se a caixa fica pendurada (o cliente não a
+ * consumiu, ou ela veio de uma compra antiga antes do conserto dos claims), o
+ * jogador vê de novo os itens de tiers que já tinha. Limpar aqui não tira nada
+ * do inventário.
+ */
+const stripPendingBattlePassGiftBoxes = (profile: Profile): number => {
+  let removed = 0;
+  for (const [itemId, item] of Object.entries(profile.items)) {
+    if (item?.templateId?.toLowerCase() === BATTLE_PASS_GIFTBOX) {
+      delete profile.items[itemId];
+      removed += 1;
+    }
+  }
+  return removed;
+};
+
 export class ProfileRepository {
   async load(accountId: string, profileId: string): Promise<Profile> {
     const doc = await ProfileModel.findOne({ accountId, profileId }).lean();
     if (doc) {
       const loaded = doc.data as unknown as Profile;
+
+      if (profileId === "common_core" || profileId === "profile0") {
+        const stripped = stripPendingBattlePassGiftBoxes(loaded);
+        if (stripped > 0) {
+          console.log(
+            `[ch2][giftbox] ${stripped} caixa(s) pendentes removidas | account=${accountId} | profile=${profileId}`
+          );
+        }
+      }
+
       if (profileId === "athena") {
         const season = Number(loaded.stats?.attributes?.season_num);
         if (Number.isSafeInteger(season) && season >= 1) {
