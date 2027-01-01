@@ -12,6 +12,8 @@ import {
   reconcileBattlePassRewards,
 } from "../../domain/profile/commands";
 
+const REWARD_CLAIMS_ATTRIBUTE = "battle_pass_rewards_granted";
+
 const setStatChange = (
   changes: ProfileChange[],
   name: string,
@@ -25,6 +27,75 @@ const setStatChange = (
     return;
   }
   changes.push({ changeType: "statModified", name, value });
+};
+
+/**
+ * Repara o atributo `battle_pass_rewards_granted` (as chaves
+ * `season:trilha:tier` que o reconcile usa para não conceder duas vezes).
+ *
+ * Sintoma que isso resolve: ao comprar um tier, o reconcile varre 1..book_level
+ * e re-concede o que não estiver nas chaves — se a chave de um tier já concedido
+ * estiver faltando (por perfil antigo ou gravação perdida), os itens daquele
+ * tier voltam para o gift box.
+ *
+ * A regra: para todo tier ATÉ o book_level, se todas as recompensas daquele
+ * tier já estão no inventário do perfil, a chave de claim é adicionada (não
+ * concede nada, só marca como reclamado). Tier com item faltando NÃO é
+ * marcado — aí o reconcile concede o que falta, como deve.
+ */
+const repairRewardClaims = (
+  profile: Profile,
+  table: {
+    paidRewards: Array<Record<string, number>>;
+    freeRewards: Array<Record<string, number>>;
+  },
+  season: number,
+  changes: ProfileChange[]
+): void => {
+  const attributes = profile.stats.attributes;
+  const rawClaims = attributes[REWARD_CLAIMS_ATTRIBUTE];
+  const claims: string[] = Array.isArray(rawClaims)
+    ? rawClaims.filter((claim): claim is string => typeof claim === "string")
+    : [];
+  const claimed = new Set(claims);
+
+  const bookLevel = Number(attributes.book_level ?? 1);
+  if (!Number.isSafeInteger(bookLevel) || bookLevel < 1) return;
+
+  const owned = new Set(
+    Object.values(profile.items).map((item) => item.templateId.toLowerCase())
+  );
+
+  const tracks: Array<{ name: "free" | "paid"; tiers: Array<Record<string, number>> }> = [
+    { name: "free", tiers: table.freeRewards },
+  ];
+  if (attributes.book_purchased === true) {
+    tracks.push({ name: "paid", tiers: table.paidRewards });
+  }
+
+  let added = false;
+  for (const track of tracks) {
+    const last = Math.min(bookLevel, track.tiers.length);
+    for (let level = 1; level <= last; level += 1) {
+      const key = `${season}:${track.name}:${level}`;
+      if (claimed.has(key)) continue;
+      const tier = track.tiers[level - 1];
+      if (!tier) continue;
+      const templateIds = Object.keys(tier);
+      const allOwned =
+        templateIds.length === 0 ||
+        templateIds.every((templateId) => owned.has(templateId.toLowerCase()));
+      if (!allOwned) continue;
+      claims.push(key);
+      claimed.add(key);
+      added = true;
+    }
+  }
+
+  if (added) {
+    attributes[REWARD_CLAIMS_ATTRIBUTE] = claims;
+    setStatChange(changes, REWARD_CLAIMS_ATTRIBUTE, claims);
+  }
 };
 
 export class ProfileRepository {
@@ -83,17 +154,6 @@ export class ProfileRepository {
     return result.data as unknown as Profile;
   }
 
-  /**
-   * Chapter 2 (12.x, `xpOnlySeason: true`): antes de gravar o athena,
-   *  - mantém nível de season e tier do passe andando juntos nos dois sentidos;
-   *  - concede os emblemas de nível (seasonRewards), idempotente por posse;
-   *  - resgata automaticamente as daily quests já em `Completed`;
-   *  - reconcilia as recompensas dos tiers alcançados.
-   *
-   * NÃO incrementa rvn: quem incrementa é o comando, e o cliente recebe essa
-   * revisão na resposta. Um bump extra aqui fazia a revisão andar dois passos
-   * num único delta, e o cliente reexibia as recompensas do passe como novas.
-   */
   private async finalizeChapter2Profile(profile: Profile): Promise<Profile> {
     if (profile.profileId !== "athena") return profile;
 
@@ -138,8 +198,6 @@ export class ProfileRepository {
       const currencyChanges: ProfileChange[] = [];
       const attributes = working.stats.attributes;
 
-      // 1) nível e tier andam juntos nos dois sentidos (rede de segurança):
-      //    comprar tier grava book_level acima do nível; aqui o nível acompanha.
       let effectiveLevel = level;
       const rawBookLevel = attributes.book_level;
       if (
@@ -166,7 +224,6 @@ export class ProfileRepository {
         }
       }
 
-      // 2) tier do passe = nível de season, limitado ao total de tiers (100)
       const tier = Math.min(effectiveLevel, maxTier);
       if (attributes.book_level !== tier || attributes.book_xp !== 0) {
         attributes.book_level = tier;
@@ -175,7 +232,10 @@ export class ProfileRepository {
         setStatChange(changes, "book_xp", 0);
       }
 
-      // 3) emblemas de nível de season (100/150/200/250/300 na 12.41)
+      // Repara claims antes de reconciliar: tier cujos itens já estão no
+      // perfil não pode voltar para o gift box.
+      repairRewardClaims(working, table, season, changes);
+
       grantSeasonRewardsForLevel(
         working,
         table.seasonRewards,
@@ -184,7 +244,6 @@ export class ProfileRepository {
         changes
       );
 
-      // 4) daily quests completas são resgatadas sozinhas
       const dailyTemplates = new Set(
         getDailyQuests(season).map((definition) =>
           definition.templateId.toLowerCase()
@@ -206,7 +265,6 @@ export class ProfileRepository {
         }
       }
 
-      // 5) recompensas dos tiers alcançados
       const reconciled = reconcileBattlePassRewards(
         working,
         currency,
