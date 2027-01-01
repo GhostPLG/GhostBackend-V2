@@ -4,16 +4,22 @@ import { getBattlePassRewardTable } from "../../../infrastructure/catalog/Battle
 import { normalizeVariantUpdates } from "../../../domain/profile/variants";
 
 /**
- * Middleware do Chapter 2 (12.x). Faz três correções que o commands.ts não faz:
+ * Middleware do Chapter 2 (12.x). Faz as correções que o commands.ts não faz:
  *
  *  1. Compra de tier/passe: injeta `level`/`accountLevel`/`xp` no delta do athena
  *     e grava as chaves faltantes de `battle_pass_rewards_granted` (senão o
  *     reconcile re-concede o tier e o gift box repete itens).
  *  2. RemoveGiftBox: o cliente 12.41 manda `giftBoxItemIds` (array) e o comando
  *     só lê `giftBoxItemId` (string) — sem isso a caixa nunca é removida.
- *  3. Estilos das skins: o cliente manda `variantUpdates` com os nomes completos
- *     (`Cosmetics.Variant.Channel.Material` / `Cosmetics.Variant.Property.Mat2`)
- *     e o perfil guarda os tags curtos; aqui os nomes são reduzidos.
+ *  3. Estilos das skins:
+ *     - o cliente manda `variantUpdates` com nomes completos
+ *       (`Cosmetics.Variant.Channel.Material` / `.Property.Mat2`) e o perfil
+ *       guarda os tags curtos; aqui os nomes são reduzidos;
+ *     - o comando só aceita um estilo quando ele está em `owned` do item e
+ *       recusa quando `owned` existe e não contém o escolhido. Como os itens do
+ *       perfil nascem com `variants: []` (ou com um único owned), a segunda
+ *       troca caía fora. Aqui o estilo pedido é pré-gravado no `owned` do item
+ *       antes do comando rodar, então ele aplica.
  */
 
 const STAT = "statModified";
@@ -57,6 +63,101 @@ const normalizeStyleBody = (req: Request): void => {
   }
 };
 
+/**
+ * Garante que o estilo pedido está em `owned` do item que vai receber o update.
+ * O comando (`applyLockerSlotChange`) recusa aplicar quando o `owned` existe e
+ * não contém o `active` escolhido; pré-gravando o `active` no `owned` a troca
+ * passa a funcionar em qualquer estilo.
+ */
+const grantRequestedStyles = async (req: Request): Promise<void> => {
+  const body = req.body;
+  if (!isRecord(body) || !Array.isArray(body.variantUpdates)) return;
+
+  const updates = body.variantUpdates.filter(
+    (entry: unknown): entry is { channel: string; active: string } =>
+      isRecord(entry) &&
+      typeof entry.channel === "string" &&
+      entry.channel.length > 0 &&
+      typeof entry.active === "string" &&
+      entry.active.length > 0
+  );
+  if (updates.length === 0) return;
+
+  const accountId = String(req.params?.accountId ?? "");
+  if (!accountId) return;
+
+  const doc = await ProfileModel.findOne({ accountId, profileId: "athena" }).lean();
+  const data = isRecord(doc?.data) ? (doc!.data as any) : null;
+  const items = isRecord(data?.items) ? data.items : null;
+  if (!items) return;
+
+  const wanted = typeof body.itemToSlot === "string" ? body.itemToSlot : "";
+  let itemId: string | undefined;
+  if (wanted) {
+    if (items[wanted]) itemId = wanted;
+    if (!itemId) {
+      const lower = wanted.toLowerCase();
+      itemId = Object.keys(items).find(
+        (id) =>
+          typeof items[id]?.templateId === "string" &&
+          items[id].templateId.toLowerCase() === lower
+      );
+    }
+    // itemToSlot pode ser só o id curto (sem o prefixo do tipo)
+    if (!itemId) {
+      const lower = wanted.toLowerCase();
+      itemId = Object.keys(items).find(
+        (id) =>
+          typeof items[id]?.templateId === "string" &&
+          items[id].templateId.toLowerCase().endsWith(`:${lower}`)
+      );
+    }
+  }
+  if (!itemId) return;
+
+  const item = items[itemId];
+  if (!isRecord(item)) return;
+  const variants: Array<Record<string, any>> = Array.isArray(item.attributes?.variants)
+    ? item.attributes.variants.filter(isRecord).map((entry) => ({ ...entry }))
+    : [];
+
+  let changed = false;
+  for (const update of updates) {
+    const channel = update.channel;
+    const active = update.active;
+    const index = variants.findIndex(
+      (entry) =>
+        typeof entry.channel === "string" &&
+        entry.channel.toLowerCase() === channel.toLowerCase()
+    );
+    if (index < 0) {
+      variants.push({ channel, active, owned: [active] });
+      changed = true;
+      continue;
+    }
+    const entry = variants[index];
+    const owned: string[] = Array.isArray(entry.owned)
+      ? entry.owned.filter((tag: unknown): tag is string => typeof tag === "string")
+      : [];
+    if (!owned.some((tag) => tag.toLowerCase() === active.toLowerCase())) {
+      variants[index] = { ...entry, owned: [...owned, active] };
+      changed = true;
+    }
+  }
+
+  if (!changed) return;
+  item.attributes = { ...(item.attributes ?? {}), variants };
+  await ProfileModel.findOneAndUpdate(
+    { accountId, profileId: "athena" },
+    { $set: { data } }
+  ).lean();
+  console.log(
+    `[variants] style granted | account=${accountId} | item=${item.templateId} | updates=${updates
+      .map((u) => `${u.channel}.${u.active}`)
+      .join(",")}`
+  );
+};
+
 export const chapter2LevelDeltaMiddleware = (
   req: Request,
   res: Response,
@@ -83,7 +184,9 @@ export const chapter2LevelDeltaMiddleware = (
     } catch {
       // nunca derruba a requisição
     }
-    next();
+    grantRequestedStyles(req)
+      .catch(() => undefined)
+      .finally(() => next());
     return;
   }
 
