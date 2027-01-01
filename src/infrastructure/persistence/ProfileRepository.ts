@@ -30,17 +30,16 @@ const setStatChange = (
 };
 
 /**
- * Repara o atributo `battle_pass_rewards_granted` (as chaves
- * `season:trilha:tier` que o reconcile usa para não conceder duas vezes).
+ * Repara o atributo `battle_pass_rewards_granted` (chaves `season:trilha:tier`
+ * usadas pelo reconcile para não conceder duas vezes).
  *
- * Sintoma que isso resolve: ao comprar um tier, o reconcile varre 1..book_level
- * e re-concede tudo o que não estiver nas chaves — se a chave de um tier já
+ * Sintoma que resolve: ao comprar um tier, o reconcile varre 1..book_level e
+ * re-concede tudo o que não estiver nas chaves — se a chave de um tier já
  * concedido estiver faltando, os itens daquele tier voltam para o gift box.
  *
- * Regra: para todo tier até o book_level, se TODAS as recompensas daquele tier
- * já estão no inventário, a chave de claim é adicionada (só marca, não concede
- * nada). Tier com item faltando não é marcado — aí o reconcile concede o que
- * falta, como deve.
+ * Regra: para todo tier até o book_level, se TODAS as recompensas já estão no
+ * inventário, a chave de claim é adicionada (só marca, não concede nada).
+ * Tier com item faltando não é marcado — aí o reconcile concede o que falta.
  */
 const repairRewardClaims = (
   profile: Profile,
@@ -49,7 +48,7 @@ const repairRewardClaims = (
     freeRewards: Array<Record<string, number>>;
   },
   season: number,
-  changes: ProfileChange[]
+  changes?: ProfileChange[]
 ): boolean => {
   const attributes = profile.stats.attributes;
   const rawClaims = attributes[REWARD_CLAIMS_ATTRIBUTE];
@@ -94,9 +93,7 @@ const repairRewardClaims = (
 
   if (added) {
     attributes[REWARD_CLAIMS_ATTRIBUTE] = claims;
-    if (changes.length >= 0 && arguments.length >= 4) {
-      setStatChange(changes, REWARD_CLAIMS_ATTRIBUTE, claims);
-    }
+    if (changes) setStatChange(changes, REWARD_CLAIMS_ATTRIBUTE, claims);
   }
   return added;
 };
@@ -115,7 +112,7 @@ export class ProfileRepository {
           try {
             const table = getBattlePassRewardTable(season);
             if (table.xpOnlySeason === true) {
-              repairRewardClaims(loaded, table, season, [] as ProfileChange[]);
+              repairRewardClaims(loaded, table, season);
             }
           } catch {
             // nunca derruba o load
