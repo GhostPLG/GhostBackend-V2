@@ -14,6 +14,10 @@ const configFiles = new Map<number, string>([
   [4, "daily_quests_season4.json"],
   [6, "daily_quests_season6.json"],
   [7, "daily_quests_season7.json"],
+  // Season 12 (Ch.2 S2): o arquivo precisa sair do gamedata do build (AthenaSeason12).
+  // Enquanto não existir em Config/, o fallback abaixo devolve lista vazia em vez de
+  // derrubar o QueryProfile do athena.
+  [12, "daily_quests_season12.json"],
 ]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -25,11 +29,14 @@ const configPath = (file: string): string =>
 export const getDailyQuests = (season: number): DailyQuestDefinition[] => {
   const configFile = configFiles.get(season);
   if (!configFile) {
-    throw new Error(`Daily quests are not configured for season ${season}`);
+    // Sem config a season não pode quebrar o perfil: o lobby fica sem daily quests.
+    console.warn(`[catalog] daily quests não configuradas para a season ${season}; usando lista vazia`);
+    return [];
   }
   const filePath = configPath(configFile);
   if (!fs.existsSync(filePath)) {
-    throw new Error(`Daily quests are not configured for season ${season}`);
+    console.warn(`[catalog] ${configFile} ausente; usando lista vazia`);
+    return [];
   }
   const parsed: unknown = JSON.parse(fs.readFileSync(filePath, "utf-8"));
   if (!Array.isArray(parsed)) {
