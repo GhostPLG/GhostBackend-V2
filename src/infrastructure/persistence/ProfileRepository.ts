@@ -94,12 +94,14 @@ export class ProfileRepository {
 
   /**
    * Chapter 2 (12.x, `xpOnlySeason: true`): antes de gravar o athena,
-   *  - alinha o tier do passe ao nível de season (teto = total de tiers, 100);
+   *  - mantém nível de season e tier do passe andando juntos nos dois sentidos
+   *    (XP sobe o nível → tier acompanha; comprar tier sobe o nível e o accountLevel);
    *  - concede os emblemas de nível (seasonRewards), idempotente por posse;
    *  - resgata automaticamente as daily quests já em `Completed`;
    *  - reconcilia as recompensas dos tiers alcançados.
    *
-   * Roda em todo save, então qualquer caminho que altere nível ou quest passa por aqui.
+   * Roda em todo save, então qualquer caminho que altere nível, tier, quest ou
+   * compra de tier passa por aqui.
    */
   private async finalizeChapter2Profile(profile: Profile): Promise<Profile> {
     if (profile.profileId !== "athena") return profile;
@@ -143,10 +145,39 @@ export class ProfileRepository {
       let currency = structuredClone(storedCurrency);
       const changes: ProfileChange[] = [];
       const currencyChanges: ProfileChange[] = [];
-
-      // 1) tier do passe = nível de season, limitado ao total de tiers
-      const tier = Math.min(level, maxTier);
       const attributes = working.stats.attributes;
+
+      // 1) nível e tier andam juntos nos dois sentidos.
+      //    Comprar tier grava book_level acima do nível; aqui o nível (e o
+      //    accountLevel) sobe para acompanhar, sem esperar o próximo XP.
+      let effectiveLevel = level;
+      const rawBookLevel = attributes.book_level;
+      if (
+        typeof rawBookLevel === "number" &&
+        Number.isSafeInteger(rawBookLevel) &&
+        rawBookLevel > level
+      ) {
+        effectiveLevel = Math.min(
+          rawBookLevel,
+          maxTier,
+          table.numSeasonLevels
+        );
+        attributes.level = effectiveLevel;
+        attributes.xp = 0;
+        setStatChange(changes, "level", effectiveLevel);
+        setStatChange(changes, "xp", 0);
+        const currentAccountLevel = Number(attributes.accountLevel ?? level);
+        if (
+          !Number.isSafeInteger(currentAccountLevel) ||
+          currentAccountLevel < effectiveLevel
+        ) {
+          attributes.accountLevel = effectiveLevel;
+          setStatChange(changes, "accountLevel", effectiveLevel);
+        }
+      }
+
+      // 2) tier do passe = nível de season, limitado ao total de tiers (100)
+      const tier = Math.min(effectiveLevel, maxTier);
       if (attributes.book_level !== tier || attributes.book_xp !== 0) {
         attributes.book_level = tier;
         attributes.book_xp = 0;
@@ -154,10 +185,16 @@ export class ProfileRepository {
         setStatChange(changes, "book_xp", 0);
       }
 
-      // 2) emblemas de nível de season (100/150/200/250/300 na 12.41)
-      grantSeasonRewardsForLevel(working, table.seasonRewards, 0, level, changes);
+      // 3) emblemas de nível de season (100/150/200/250/300 na 12.41)
+      grantSeasonRewardsForLevel(
+        working,
+        table.seasonRewards,
+        0,
+        effectiveLevel,
+        changes
+      );
 
-      // 3) daily quests completas são resgatadas sozinhas
+      // 4) daily quests completas são resgatadas sozinhas
       const dailyTemplates = new Set(
         getDailyQuests(season).map((definition) =>
           definition.templateId.toLowerCase()
@@ -179,7 +216,7 @@ export class ProfileRepository {
         }
       }
 
-      // 4) recompensas dos tiers alcançados
+      // 5) recompensas dos tiers alcançados (claims por season:track:level evitam repetir)
       const reconciled = reconcileBattlePassRewards(
         working,
         currency,
