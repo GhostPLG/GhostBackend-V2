@@ -14,7 +14,6 @@ const configPath = (season: number) =>
     "Config",
     `battlepass_season${season}.json`
   );
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -48,7 +47,6 @@ const validateRewardTiers = (
     return rewards;
   });
 };
-
 const validateSeasonXpCurve = (
   value: unknown,
   season: number
@@ -73,6 +71,30 @@ const validateSeasonXpCurve = (
   });
 };
 
+/**
+ * Tabela placeholder usada quando Config/battlepass_seasonN.json não existe.
+ *
+ * A validação do loader exige ao menos 1 tier e uma curva de XP não vazia, então
+ * não dá para devolver lista vazia. Aqui sai uma tabela com a forma da season 12
+ * (100 tiers, sem recompensas) e curva neutra: o QueryProfile do athena volta e o
+ * lobby abre, mas o passe não entrega item nenhum até o JSON real ser gerado a
+ * partir do gamedata do build.
+ */
+const PLACEHOLDER_TIER_COUNT = 100;
+const PLACEHOLDER_XP_PER_LEVEL = 1000;
+
+const buildPlaceholderTable = (season: number): BattlePassRewardTable => ({
+  battlePassOfferId: `Placeholder_Season${season}_BattlePass`,
+  tierOfferId: `Placeholder_Season${season}_BattlePass_Tier`,
+  battleStarsPerTier: 1,
+  seasonXpToNextLevel: Array.from(
+    { length: PLACEHOLDER_TIER_COUNT },
+    () => PLACEHOLDER_XP_PER_LEVEL
+  ),
+  paidRewards: Array.from({ length: PLACEHOLDER_TIER_COUNT }, () => ({})),
+  freeRewards: Array.from({ length: PLACEHOLDER_TIER_COUNT }, () => ({})),
+});
+
 export const getBattlePassRewardTable = (
   season: number
 ): BattlePassRewardTable => {
@@ -81,7 +103,10 @@ export const getBattlePassRewardTable = (
   }
   const filePath = configPath(season);
   if (!fs.existsSync(filePath)) {
-    throw new Error(`Missing Battle Pass reward configuration for season ${season}`);
+    console.warn(
+      `[catalog] battlepass_season${season}.json ausente; usando tabela placeholder sem recompensas`
+    );
+    return buildPlaceholderTable(season);
   }
 
   const parsed: unknown = JSON.parse(fs.readFileSync(filePath, "utf-8"));
