@@ -9,11 +9,12 @@ import { getBattlePassRewardTable } from "../../../infrastructure/catalog/Battle
  * `result.athenaChanges` no `multiUpdate`, e esse array não tinha
  * `level`/`accountLevel`/`xp`: aqui eles entram na resposta.
  *
- * Além disso, no Chapter 2 a recompensa de tier é concedida sozinha conforme o
- * tier sobe, então todo tier ABAIXO do book_level já foi entregue e tem de
- * estar marcado em `battle_pass_rewards_granted`. Se a chave faltar, o
- * reconcile re-concede o tier e o gift box repete itens — por isso este
- * middleware também grava as chaves faltantes no perfil.
+ * Também:
+ *  - grava as chaves faltantes de `battle_pass_rewards_granted` dos tiers já
+ *    superados (senão o reconcile re-concede o tier e o gift box repete itens);
+ *  - normaliza o corpo do RemoveGiftBox: o cliente 12.41 manda `giftBoxItemIds`
+ *    (array), e o comando só lê `giftBoxItemId` (string). Sem isso a caixa nunca
+ *    é removida (rvn não sobe) e o jogo volta a mostrar a mesma caixa.
  */
 
 const STAT = "statModified";
@@ -34,12 +35,44 @@ const pushStat = (
 const isRecord = (value: unknown): value is Record<string, any> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/**
+ * O cliente 12.41 manda `{ giftBoxItemIds: ["id", ...] }` (e em versões antigas
+ * `{ giftBoxItemId: "id" }`). O comando removeGiftBox só conhece a forma string,
+ * então copiamos o primeiro id para `giftBoxItemId`. Quando vêm vários ids, os
+ * demais são removidos aqui mesmo do perfil depois da resposta do handler.
+ */
+const normalizeRemoveGiftBoxBody = (req: Request): string[] => {
+  const body = req.body;
+  if (!isRecord(body)) return [];
+  const ids = Array.isArray(body.giftBoxItemIds)
+    ? body.giftBoxItemIds.filter(
+        (id: unknown): id is string => typeof id === "string" && id.length > 0
+      )
+    : [];
+  if (typeof body.giftBoxItemId !== "string" && ids.length > 0) {
+    body.giftBoxItemId = ids[0];
+  }
+  return ids;
+};
+
 export const chapter2LevelDeltaMiddleware = (
   req: Request,
   res: Response,
   next: NextFunction
 ): void => {
-  if (!req.path.includes("/profile/") || !req.path.includes("PurchaseCatalogEntry")) {
+  const path = req.path.toLowerCase();
+
+  if (path.includes("removegiftbox")) {
+    try {
+      normalizeRemoveGiftBoxBody(req);
+    } catch {
+      // nunca derruba a requisição
+    }
+    next();
+    return;
+  }
+
+  if (!path.includes("/profile/") || !path.includes("purchasecatalogentry")) {
     next();
     return;
   }
@@ -114,7 +147,6 @@ export const chapter2LevelDeltaMiddleware = (
               }
             }
 
-            // Auto-correção dos claims: tiers já superados já foram entregues.
             try {
               const season = Number(attributes.season_num);
               const tier = Number(attributes.book_level);
@@ -176,13 +208,7 @@ export const chapter2LevelDeltaMiddleware = (
           });
       };
 
-      if (Number.isSafeInteger(bookLevel) && bookLevel >= 1) {
-        applyLevelAndClaims();
-      } else {
-        // compra de passe/bundle: book_level não mudou no delta, mas o perfil
-        // pode ter recebido o passe (book_purchased) — aplica só o nível.
-        applyLevelAndClaims();
-      }
+      applyLevelAndClaims();
     } catch {
       return originalJson(body);
     }
