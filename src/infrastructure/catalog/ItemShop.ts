@@ -31,7 +31,6 @@ export interface BattlePassTierOffer {
   price: number;
   season: number;
 }
-
 export type PurchasableCatalogOffer =
   | CatalogOffer
   | BattlePassOffer
@@ -111,7 +110,15 @@ const battlePassOffers: BattlePassCatalogOffer[] = [
   },
 ];
 
-const getSeason4BattlePassOffers = (season: number): BattlePassCatalogOffer[] => {
+/**
+ * Ofertas do passe montadas a partir do Config/battlepass_seasonN.json:
+ * battleBundleOfferId (opcional), battlePassOfferId e tierOfferId saem do
+ * próprio build (na 12.41: 89DED540... e 35005057...). Usada pela season 4 e
+ * por qualquer season cujo config exista, inclusive a 12.
+ */
+const getSeasonConfigBattlePassOffers = (
+  season: number
+): BattlePassCatalogOffer[] => {
   const rewards = getBattlePassRewardTable(season);
   const offers: BattlePassCatalogOffer[] = [];
 
@@ -122,7 +129,8 @@ const getSeason4BattlePassOffers = (season: number): BattlePassCatalogOffer[] =>
       devName: `BR.Season${season}.BattleBundle.01`,
       title: "Battle Bundle",
       shortDescription: "Battle Pass + 25 tiers!",
-      description: "Get the Battle Pass plus 25 tiers and unlock rewards faster.",
+      description:
+        "Get the Battle Pass plus 25 tiers and unlock rewards faster.",
       price: 2800,
       season,
       grantLevels: 25,
@@ -209,44 +217,25 @@ const getSeason7BattlePassOffers = (season: number): BattlePassCatalogOffer[] =>
   },
 ];
 
+/**
+ * Seasons com config próprio (2, 4 e agora 12 em diante) saem do JSON; 6 e 7
+ * têm oferta fixa. Qualquer outra season sem oferta devolve lista vazia.
+ */
 const getBattlePassOffers = (season: number): BattlePassCatalogOffer[] => {
   if (season === 7) return getSeason7BattlePassOffers(season);
   if (season === 6) return battlePassOffers;
-  if (season === 4) return getSeason4BattlePassOffers(season);
-  if (season !== 2) return [];
-
-  const rewards = getBattlePassRewardTable(season);
-  return [
-    {
-      type: "battle_pass",
-      offerId: rewards.battlePassOfferId,
-      devName: "BR.Season2.BattlePass.01",
-      title: "Battle Pass",
-      shortDescription: "Season 2",
-      description: "Unlock the Season 2 Battle Pass and earn rewards by playing.",
-      price: 950,
-      season,
-      grantLevels: 0,
-      regularPrice: 1800,
-      sortPriority: 1,
-      displayAssetPath:
-        "/Game/Catalog/DisplayAssets/DA_BR_Season2_BattlePass.DA_BR_Season2_BattlePass",
-    },
-    {
-      type: "battle_pass_tier",
-      offerId: rewards.tierOfferId,
-      devName: "BR.Season2.SingleTier.01",
-      title: "Battle Pass Level",
-      shortDescription: "Get great rewards now!",
-      description: "Get great rewards now!",
-      price: 150,
-      season,
-      regularPrice: 150,
-      sortPriority: 0,
-      displayAssetPath: "",
-    },
-  ];
+  if (season === 12) return getSeasonConfigBattlePassOffers(season);
+  if (season === 4 || season === 2) return getSeasonConfigBattlePassOffers(season);
+  return [];
 };
+
+/**
+ * Seasons cuja oferta o findCatalogOffer procura. Precisa listar todas as que o
+ * catálogo pode servir — sem a 12, o cliente recebe a oferta no catálogo mas a
+ * compra cai em "offer not found".
+ */
+const BATTLE_PASS_SEASONS = [12, 7, 6, 4, 2];
+
 const configurationPath = path.join(
   __dirname,
   "..",
@@ -328,12 +317,24 @@ export const getCatalogOffers = (): CatalogOffer[] =>
 
 export const findCatalogOffer = (
   offerId: string
-): PurchasableCatalogOffer | undefined =>
-  getCatalogOffers().find((offer) => offer.offerId === offerId) ??
-  battlePassOffers.find((offer) => offer.offerId === offerId) ??
-  getBattlePassOffers(7).find((offer) => offer.offerId === offerId) ??
-  getBattlePassOffers(4).find((offer) => offer.offerId === offerId) ??
-  getBattlePassOffers(2).find((offer) => offer.offerId === offerId);
+): PurchasableCatalogOffer | undefined => {
+  const itemOffer = getCatalogOffers().find(
+    (offer) => offer.offerId === offerId
+  );
+  if (itemOffer) return itemOffer;
+
+  for (const season of BATTLE_PASS_SEASONS) {
+    let offers: BattlePassCatalogOffer[];
+    try {
+      offers = getBattlePassOffers(season);
+    } catch (error) {
+      continue;
+    }
+    const match = offers.find((offer) => offer.offerId === offerId);
+    if (match) return match;
+  }
+  return undefined;
+};
 
 const getBattlePassCatalogEntries = (offers: BattlePassCatalogOffer[]) =>
   offers.map((offer) => ({
