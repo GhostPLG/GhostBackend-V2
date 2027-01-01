@@ -1,3 +1,4 @@
+import "./botDefaults";
 import express from "express";
 import cookieParser from "cookie-parser";
 import http from "http";
@@ -148,7 +149,7 @@ const shutdown = (reason: string, err?: unknown): void => {
 };
 
 process.on("uncaughtException", (err) => shutdown("exceção não capturada", err));
-process.on("unhandledRejection", (err) => shutdown("promise rejeitada", err));
+process.on("unhandledRejection", (err) => shutdown("promessa rejeitada", err));
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
