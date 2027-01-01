@@ -3,19 +3,19 @@ import type { BuildAdapter } from "./adapter";
 /**
  * Fortnite 12.41 (Chapter 2 Season 2) — Release-12.41 CL-12905909 (UE 4.25).
  *
- * Confirmado nas referências (Core-Backend):
- *  - src/builds/detect.js: "12.41 (++Fortnite+Release-12.41, CL-12905909, Update v12.41,
- *    21 April 2020)" e buildVersions[12905909] = "12.41".
- *  - src/builds/detect.js: "Chapter 2 Season 2 (Season 12, 'Top Secret') began with 12.00
- *    (++Fortnite+Release-12.00, CL-11556442, Update v12.00, 20 February 2020)".
- *  - src/events/season12.js: desde a 12.21 (CL-12353830) o cliente troca
- *    EventFlag.Season12 por EventFlag.LobbySeason12; a 12.41 usa o flag de lobby.
+ * Confirmado nas referências:
+ *  - Core-Backend/src/builds/detect.js: buildVersions[12905909] = "12.41"; season 12
+ *    começou em 12.00 (CL-11556442, 20/02/2020).
+ *  - Core-Backend/src/events/season12.js: desde 12.21 (CL-12353830) o flag de lobby é
+ *    EventFlag.LobbySeason12.
+ *  - Core-Backend/gamedata/12905909/athena.json (objeto season): seasonNumber 12,
+ *    storefront "BRSeason12", numBookLevels 100, numSeasonLevels 1000, xpOnlySeason true,
+ *    battlePassOfferId "89DED540434B169187E1D6A5C2086AA2",
+ *    battlePassLevelOfferId "350050574100C333CB9ACA8D1CEF9BF6".
  *
- * Inferido pelo padrão da 7.40 e AINDA NÃO confirmado no gamedata/12905909:
- *  - seasonTemplateId ("AthenaSeason:athenaseason12")
- *  - seasonStorefront ("BRSeason12")
- *  - backgroundStage (ver BACKGROUND_STAGE abaixo)
- *  - supportsDailyQuestReroll e supportsLockerVariants
+ * Ainda não confirmado no build:
+ *  - seasonTemplateId ("AthenaSeason:athenaseason12") — padrão do AthenaSeason<N>.
+ *  - backgroundStage — asset do lobby do próprio build 12.41.
  */
 
 /**
