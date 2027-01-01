@@ -8,6 +8,7 @@ import { getBattlePassRewardTable } from "../catalog/BattlePassRewards";
 import { getDailyQuests } from "../catalog/DailyQuests";
 import { grantSeasonRewardsForLevel } from "../../domain/profile/seasonRewards";
 import { normalizeProfileVariants } from "../../domain/profile/variants";
+import { ensureLoadoutsState } from "../../domain/profile/loadouts";
 import {
   claimDailyQuestReward,
   reconcileBattlePassRewards,
@@ -98,8 +99,6 @@ export class ProfileRepository {
     if (doc) {
       const loaded = doc.data as unknown as Profile;
       if (profileId === "athena") {
-        // Estilos: normaliza os nomes e completa os canais padrão do gamedata
-        // (o cliente 12.41 manda os nomes com prefixo; o perfil guarda os tags).
         try {
           const fixedStyles = normalizeProfileVariants(loaded);
           if (fixedStyles > 0) {
@@ -107,6 +106,14 @@ export class ProfileRepository {
               `[variants] ${fixedStyles} item(ns) normalizados | account=${accountId}`
             );
           }
+        } catch {
+          // nunca derruba o load
+        }
+
+        // Presets do locker: o cliente lê stats.loadouts e last_applied_loadout
+        // no QueryProfile; sem eles a grade de presets fecha o jogo.
+        try {
+          ensureLoadoutsState(loaded);
         } catch {
           // nunca derruba o load
         }
@@ -262,6 +269,7 @@ export class ProfileRepository {
 
       repairRewardClaims(working, table, season, changes);
       normalizeProfileVariants(working, changes);
+      ensureLoadoutsState(working, changes);
 
       grantSeasonRewardsForLevel(
         working,
