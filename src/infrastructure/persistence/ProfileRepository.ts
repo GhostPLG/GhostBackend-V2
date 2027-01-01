@@ -1,3 +1,4 @@
+import "../../domain/profile/chapter2PurchasePatch";
 import {
   Profile,
   ProfileChange,
