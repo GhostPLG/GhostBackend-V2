@@ -1,0 +1,110 @@
+[
+  {
+    "templateId": "Quest:quest_s12_daily_catchweapon",
+    "objectives": ["quest_s12_daily_catchweapon"],
+    "targets": { "quest_s12_daily_catchweapon": 3 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  },
+  {
+    "templateId": "Quest:quest_s12_daily_damage_assault",
+    "objectives": ["quest_s12_daily_damage_assault"],
+    "targets": { "quest_s12_daily_damage_assault": 1000 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  },
+  {
+    "templateId": "Quest:quest_s12_daily_damage_pickaxe",
+    "objectives": ["quest_s12_daily_damage_pickaxe"],
+    "targets": { "quest_s12_daily_damage_pickaxe": 100 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  },
+  {
+    "templateId": "Quest:quest_s12_daily_damage_smg",
+    "objectives": ["quest_s12_daily_damage_smg"],
+    "targets": { "quest_s12_daily_damage_smg": 1000 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  },
+  {
+    "templateId": "Quest:quest_s12_daily_elim",
+    "objectives": ["quest_s12_daily_elim"],
+    "targets": { "quest_s12_daily_elim": 5 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  },
+  {
+    "templateId": "Quest:quest_s12_daily_elim_pistol",
+    "objectives": ["quest_s12_daily_elim_pistol"],
+    "targets": { "quest_s12_daily_elim_pistol": 2 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  },
+  {
+    "templateId": "Quest:quest_s12_daily_fishingexplosive",
+    "objectives": ["quest_s12_daily_fishingexplosive"],
+    "targets": { "quest_s12_daily_fishingexplosive": 1 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  },
+  {
+    "templateId": "Quest:quest_s12_daily_gainhealth",
+    "objectives": ["quest_s12_daily_gainhealth"],
+    "targets": { "quest_s12_daily_gainhealth": 250 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  },
+  {
+    "templateId": "Quest:quest_s12_daily_harvest_wood",
+    "objectives": ["quest_s12_daily_harvest_wood"],
+    "targets": { "quest_s12_daily_harvest_wood": 1000 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  },
+  {
+    "templateId": "Quest:quest_s12_daily_search_chestammo_agency",
+    "objectives": ["quest_s12_daily_search_chestammo_agency"],
+    "targets": { "quest_s12_daily_search_chestammo_agency": 5 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  },
+  {
+    "templateId": "Quest:quest_s12_daily_search_chestammo_craggy",
+    "objectives": ["quest_s12_daily_search_chestammo_craggy"],
+    "targets": { "quest_s12_daily_search_chestammo_craggy": 7 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  },
+  {
+    "templateId": "Quest:quest_s12_daily_search_chestammo_dirty",
+    "objectives": ["quest_s12_daily_search_chestammo_dirty"],
+    "targets": { "quest_s12_daily_search_chestammo_dirty": 7 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  },
+  {
+    "templateId": "Quest:quest_s12_daily_search_chestammo_misty",
+    "objectives": ["quest_s12_daily_search_chestammo_misty"],
+    "targets": { "quest_s12_daily_search_chestammo_misty": 7 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  },
+  {
+    "templateId": "Quest:quest_s12_daily_search_chestammo_rig",
+    "objectives": ["quest_s12_daily_search_chestammo_rig"],
+    "targets": { "quest_s12_daily_search_chestammo_rig": 5 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  },
+  {
+    "templateId": "Quest:quest_s12_daily_search_chestammo_salty",
+    "objectives": ["quest_s12_daily_search_chestammo_salty"],
+    "targets": { "quest_s12_daily_search_chestammo_salty": 7 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  },
+  {
+    "templateId": "Quest:quest_s12_daily_search_chestammo_shark",
+    "objectives": ["quest_s12_daily_search_chestammo_shark"],
+    "targets": { "quest_s12_daily_search_chestammo_shark": 5 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  },
+  {
+    "templateId": "Quest:quest_s12_daily_search_chestammo_weeping",
+    "objectives": ["quest_s12_daily_search_chestammo_weeping"],
+    "targets": { "quest_s12_daily_search_chestammo_weeping": 7 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  },
+  {
+    "templateId": "Quest:quest_s12_daily_search_chestammo_yacht",
+    "objectives": ["quest_s12_daily_search_chestammo_yacht"],
+    "targets": { "quest_s12_daily_search_chestammo_yacht": 5 },
+    "rewards": { "AccountResource:athenaseasonalxp": 31000 }
+  }
+]
