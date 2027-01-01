@@ -7,6 +7,7 @@ import { ProfileModel } from "./schemas/profile";
 import { getBattlePassRewardTable } from "../catalog/BattlePassRewards";
 import { getDailyQuests } from "../catalog/DailyQuests";
 import { grantSeasonRewardsForLevel } from "../../domain/profile/seasonRewards";
+import { normalizeProfileVariants } from "../../domain/profile/variants";
 import {
   claimDailyQuestReward,
   reconcileBattlePassRewards,
@@ -29,21 +30,8 @@ const setStatChange = (
   changes.push({ changeType: "statModified", name, value });
 };
 
-/**
- * Recompensa que não vive no inventário do athena: `Currency:`/`AccountResource:`
- * saem para o common_core ou viram stat — não servem para decidir se o tier já
- * foi entregue.
- */
 const NOT_IN_ATHENA = /^(currency|accountresource):/i;
 
-/**
- * Repara o atributo `battle_pass_rewards_granted` (chaves `season:trilha:tier`
- * usadas pelo reconcile para não conceder duas vezes).
- *
- * No Chapter 2 a recompensa de tier é concedida sozinha conforme o tier sobe.
- * Se a chave de um tier já entregue estiver faltando, o reconcile re-concede
- * aquele tier e os itens voltam para o gift box a cada compra.
- */
 const repairRewardClaims = (
   profile: Profile,
   table: {
@@ -110,6 +98,19 @@ export class ProfileRepository {
     if (doc) {
       const loaded = doc.data as unknown as Profile;
       if (profileId === "athena") {
+        // Estilos: normaliza os nomes e completa os canais padrão do gamedata
+        // (o cliente 12.41 manda os nomes com prefixo; o perfil guarda os tags).
+        try {
+          const fixedStyles = normalizeProfileVariants(loaded);
+          if (fixedStyles > 0) {
+            console.log(
+              `[variants] ${fixedStyles} item(ns) normalizados | account=${accountId}`
+            );
+          }
+        } catch {
+          // nunca derruba o load
+        }
+
         const season = Number(loaded.stats?.attributes?.season_num);
         if (Number.isSafeInteger(season) && season >= 1) {
           try {
@@ -260,6 +261,7 @@ export class ProfileRepository {
       }
 
       repairRewardClaims(working, table, season, changes);
+      normalizeProfileVariants(working, changes);
 
       grantSeasonRewardsForLevel(
         working,
