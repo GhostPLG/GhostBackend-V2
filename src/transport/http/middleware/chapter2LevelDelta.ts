@@ -4,26 +4,47 @@ import { getBattlePassRewardTable } from "../../../infrastructure/catalog/Battle
 import { normalizeVariantUpdates } from "../../../domain/profile/variants";
 
 /**
- * Middleware do Chapter 2 (12.x). Faz as correções que o commands.ts não faz:
+ * Middleware do Chapter 2 (12.x). Correções que o commands.ts não faz:
  *
  *  1. Compra de tier/passe: injeta `level`/`accountLevel`/`xp` no delta do athena
- *     e grava as chaves faltantes de `battle_pass_rewards_granted` (senão o
- *     reconcile re-concede o tier e o gift box repete itens).
- *  2. RemoveGiftBox: o cliente 12.41 manda `giftBoxItemIds` (array) e o comando
- *     só lê `giftBoxItemId` (string) — sem isso a caixa nunca é removida.
- *  3. Estilos das skins:
- *     - o cliente manda `variantUpdates` com nomes completos
- *       (`Cosmetics.Variant.Channel.Material` / `.Property.Mat2`) e o perfil
- *       guarda os tags curtos; aqui os nomes são reduzidos;
- *     - o comando só aceita um estilo quando ele está em `owned` do item e
- *       recusa quando `owned` existe e não contém o escolhido. Como os itens do
- *       perfil nascem com `variants: []` (ou com um único owned), a segunda
- *       troca caía fora. Aqui o estilo pedido é pré-gravado no `owned` do item
- *       antes do comando rodar, então ele aplica.
+ *     e grava as chaves faltantes de `battle_pass_rewards_granted`.
+ *  2. RemoveGiftBox: o cliente manda `giftBoxItemIds` (array) e o comando só lê
+ *     `giftBoxItemId` (string).
+ *  3. Estilos das skins (SetCosmeticLockerSlot / EquipBattleRoyaleCustomization):
+ *     - reduz os nomes `Cosmetics.Variant.Channel.X` / `.Property.Y` para os
+ *       tags curtos que o perfil guarda;
+ *     - completa `slotIndex` (0 quando ausente) e resolve `itemToSlot` pelo slot
+ *       do locker quando o cliente não manda;
+ *     - pré-grava o estilo escolhido em `owned` do item (o comando recusa
+ *       aplicar estilo que não esteja em owned).
+ *
+ * Os servidores de referência (LawinServer/Aphrodite) não validam o estilo
+ * contra `owned`: gravam `activeVariants` direto no slot do locker. Aqui a
+ * validação continua no commands.ts, então o middleware prepara o perfil para
+ * ela passar.
  */
 
 const STAT = "statModified";
 const REWARD_CLAIMS_ATTRIBUTE = "battle_pass_rewards_granted";
+const LOCKER_TEMPLATE = "cosmeticlocker:cosmeticlocker_athena";
+
+const CATEGORY_ALIASES: Record<string, string> = {
+  character: "Character",
+  outfit: "Character",
+  backpack: "Backpack",
+  backbling: "Backpack",
+  pickaxe: "Pickaxe",
+  harvestingtool: "Pickaxe",
+  glider: "Glider",
+  dance: "Dance",
+  emote: "Dance",
+  itemwrap: "ItemWrap",
+  wrap: "ItemWrap",
+  loadingscreen: "LoadingScreen",
+  contrail: "SkyDiveContrail",
+  skydivecontrail: "SkyDiveContrail",
+  musicpack: "MusicPack",
+};
 
 const hasStat = (changes: Array<Record<string, unknown>>, name: string): boolean =>
   changes.some((change) => change?.changeType === STAT && change?.name === name);
@@ -54,42 +75,93 @@ const normalizeRemoveGiftBoxBody = (req: Request): string[] => {
   return ids;
 };
 
-/** Reduz os nomes dos estilos do body (SetCosmeticLockerSlot / EquipBattleRoyaleCustomization). */
+/** Reduz os nomes dos estilos e acerta a categoria do body. */
 const normalizeStyleBody = (req: Request): void => {
   const body = req.body;
   if (!isRecord(body)) return;
   if (Array.isArray(body.variantUpdates)) {
     body.variantUpdates = normalizeVariantUpdates(body.variantUpdates);
   }
+  if (typeof body.category === "string") {
+    const raw = body.category.trim();
+    const short = raw.includes(".")
+      ? raw.slice(raw.lastIndexOf(".") + 1)
+      : raw;
+    const mapped = CATEGORY_ALIASES[short.toLowerCase()];
+    if (mapped) body.category = mapped;
+  }
 };
 
 /**
- * Garante que o estilo pedido está em `owned` do item que vai receber o update.
- * O comando (`applyLockerSlotChange`) recusa aplicar quando o `owned` existe e
- * não contém o `active` escolhido; pré-gravando o `active` no `owned` a troca
- * passa a funcionar em qualquer estilo.
+ * Ajusta o corpo e o perfil antes do comando rodar:
+ *  - garante slotIndex numérico (0 quando ausente);
+ *  - se `itemToSlot` vier vazio/ausente, usa o item equipado no slot do locker;
+ *  - grava o estilo escolhido em `owned` do item.
+ * Loga o request para diagnóstico do erro "locker slot request is invalid".
  */
-const grantRequestedStyles = async (req: Request): Promise<void> => {
+const prepareStyleRequest = async (req: Request): Promise<void> => {
   const body = req.body;
-  if (!isRecord(body) || !Array.isArray(body.variantUpdates)) return;
-
-  const updates = body.variantUpdates.filter(
-    (entry: unknown): entry is { channel: string; active: string } =>
-      isRecord(entry) &&
-      typeof entry.channel === "string" &&
-      entry.channel.length > 0 &&
-      typeof entry.active === "string" &&
-      entry.active.length > 0
-  );
-  if (updates.length === 0) return;
+  if (!isRecord(body)) return;
 
   const accountId = String(req.params?.accountId ?? "");
-  if (!accountId) return;
-
-  const doc = await ProfileModel.findOne({ accountId, profileId: "athena" }).lean();
+  const doc = accountId
+    ? await ProfileModel.findOne({ accountId, profileId: "athena" }).lean()
+    : null;
   const data = isRecord(doc?.data) ? (doc!.data as any) : null;
   const items = isRecord(data?.items) ? data.items : null;
-  if (!items) return;
+
+  if (typeof body.slotIndex !== "number") body.slotIndex = 0;
+
+  const category =
+    typeof body.category === "string" ? body.category : "";
+
+  if (
+    items &&
+    (typeof body.itemToSlot !== "string" || body.itemToSlot.length === 0) &&
+    category
+  ) {
+    const lockerId =
+      typeof body.lockerItem === "string" ? body.lockerItem : "";
+    const locker =
+      (lockerId && items[lockerId]) ||
+      Object.values(items).find(
+        (item: any) =>
+          typeof item?.templateId === "string" &&
+          item.templateId.toLowerCase() === LOCKER_TEMPLATE
+      );
+    const slot = locker?.attributes?.locker_slots_data?.slots?.[category];
+    const first = Array.isArray(slot?.items)
+      ? slot.items.find((id: unknown) => typeof id === "string" && id.length > 0)
+      : undefined;
+    if (typeof first === "string") {
+      body.itemToSlot = first;
+      console.log(
+        `[variants] itemToSlot preenchido pelo slot | account=${accountId} | category=${category} | item=${first}`
+      );
+    }
+  }
+
+  const updates: Array<{ channel: string; active: string }> = Array.isArray(
+    body.variantUpdates
+  )
+    ? body.variantUpdates.filter(
+        (entry: unknown): entry is { channel: string; active: string } =>
+          isRecord(entry) &&
+          typeof entry.channel === "string" &&
+          entry.channel.length > 0 &&
+          typeof entry.active === "string" &&
+          entry.active.length > 0
+      )
+    : [];
+
+  console.log(
+    `[variants] locker request | account=${accountId} | category=${category || "-"}` +
+      ` | slotIndex=${body.slotIndex} | itemToSlot=${body.itemToSlot ?? "-"}` +
+      ` | lockerItem=${body.lockerItem ?? "-"}` +
+      ` | variants=${updates.map((u) => `${u.channel}.${u.active}`).join(",") || "-"}`
+  );
+
+  if (!items || updates.length === 0) return;
 
   const wanted = typeof body.itemToSlot === "string" ? body.itemToSlot : "";
   let itemId: string | undefined;
@@ -103,7 +175,6 @@ const grantRequestedStyles = async (req: Request): Promise<void> => {
           items[id].templateId.toLowerCase() === lower
       );
     }
-    // itemToSlot pode ser só o id curto (sem o prefixo do tipo)
     if (!itemId) {
       const lower = wanted.toLowerCase();
       itemId = Object.keys(items).find(
@@ -113,7 +184,12 @@ const grantRequestedStyles = async (req: Request): Promise<void> => {
       );
     }
   }
-  if (!itemId) return;
+  if (!itemId) {
+    console.log(
+      `[variants] item nao encontrado | account=${accountId} | itemToSlot=${wanted || "-"}`
+    );
+    return;
+  }
 
   const item = items[itemId];
   if (!isRecord(item)) return;
@@ -184,8 +260,12 @@ export const chapter2LevelDeltaMiddleware = (
     } catch {
       // nunca derruba a requisição
     }
-    grantRequestedStyles(req)
-      .catch(() => undefined)
+    prepareStyleRequest(req)
+      .catch((error) => {
+        console.warn(
+          `[variants] falha ao preparar request: ${error instanceof Error ? error.message : error}`
+        );
+      })
       .finally(() => next());
     return;
   }
