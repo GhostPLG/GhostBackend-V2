@@ -30,16 +30,20 @@ const setStatChange = (
 };
 
 /**
+ * Uma recompensa de tier que NÃO mora no inventário do athena: `Currency:` vai
+ * para o common_core (grantItem manda MtxGiveaway para lá), `AccountResource:`
+ * é contador de stat. Não servem para decidir se o tier já foi entregue.
+ */
+const NOT_IN_ATHENA = /^(currency|accountresource):/i;
+
+/**
  * Repara o atributo `battle_pass_rewards_granted` (chaves `season:trilha:tier`
  * usadas pelo reconcile para não conceder duas vezes).
  *
  * No Chapter 2 (passe XP-only) a recompensa de tier é concedida sozinha assim que
- * o tier é alcançado — logo, todo tier ABAIXO do book_level já foi entregue e
- * tem de estar marcado como reclamado. Se a chave faltar, o reconcile re-concede
- * aquele tier e os itens voltam para o gift box a cada compra.
- *
- * Regra: marca todos os tiers < book_level, e o tier == book_level se todas as
- * suas recompensas já estiverem no inventário. Marcar não concede item nenhum.
+ * o tier é alcançado: todo tier abaixo do book_level já foi entregue e tem de
+ * estar marcado. Se a chave faltar, o reconcile re-concede o tier e os itens
+ * voltam para o gift box a cada compra.
  */
 const repairRewardClaims = (
   profile: Profile,
@@ -80,11 +84,12 @@ const repairRewardClaims = (
       if (claimed.has(key)) continue;
       const tier = track.tiers[level - 1];
       if (!tier) continue;
-      const templateIds = Object.keys(tier);
+      const templateIds = Object.keys(tier).filter(
+        (templateId) => !NOT_IN_ATHENA.test(templateId)
+      );
       const allOwned =
         templateIds.length === 0 ||
         templateIds.every((templateId) => owned.has(templateId.toLowerCase()));
-      // tier abaixo do atual: já foi concedido pelo próprio reconcile
       const belowCurrentTier = level < bookLevel;
       if (!belowCurrentTier && !allOwned) continue;
       claims.push(key);
@@ -105,9 +110,6 @@ export class ProfileRepository {
     const doc = await ProfileModel.findOne({ accountId, profileId }).lean();
     if (doc) {
       const loaded = doc.data as unknown as Profile;
-      // O reconcile da compra roda sobre o perfil carregado: se um tier já
-      // concedido estiver sem a chave de claim, ele re-concederia os itens.
-      // Repara aqui, em memória, antes de qualquer comando usar o perfil.
       if (profileId === "athena") {
         const season = Number(loaded.stats?.attributes?.season_num);
         if (Number.isSafeInteger(season) && season >= 1) {
