@@ -1,7 +1,6 @@
 import {
   Profile,
   ProfileChange,
-  bumpRevision,
   emptyProfile,
 } from "../../domain/profile/Profile";
 import { ProfileModel } from "./schemas/profile";
@@ -43,10 +42,6 @@ export class ProfileRepository {
     return created;
   }
 
-  /**
-   * Gravação incondicional. Usada para semear um perfil novo (rev 0 → 1).
-   * Não há revisão anterior para comparar, então não é CAS.
-   */
   async save(profile: Profile): Promise<Profile | null> {
     const finalized = await this.finalizeChapter2Profile(profile);
     const result = await ProfileModel.findOneAndUpdate(
@@ -64,10 +59,6 @@ export class ProfileRepository {
     return result.data as unknown as Profile;
   }
 
-  /**
-   * CAS por revisão. NÃO incrementa rvn — quem incrementa é o comando.
-   * Se a revisão esperada não bater, retorna null.
-   */
   async saveIfRevision(
     profile: Profile,
     expectedRevision: number
@@ -94,14 +85,14 @@ export class ProfileRepository {
 
   /**
    * Chapter 2 (12.x, `xpOnlySeason: true`): antes de gravar o athena,
-   *  - mantém nível de season e tier do passe andando juntos nos dois sentidos
-   *    (XP sobe o nível → tier acompanha; comprar tier sobe o nível e o accountLevel);
+   *  - mantém nível de season e tier do passe andando juntos nos dois sentidos;
    *  - concede os emblemas de nível (seasonRewards), idempotente por posse;
    *  - resgata automaticamente as daily quests já em `Completed`;
    *  - reconcilia as recompensas dos tiers alcançados.
    *
-   * Roda em todo save, então qualquer caminho que altere nível, tier, quest ou
-   * compra de tier passa por aqui.
+   * NÃO incrementa rvn: quem incrementa é o comando, e o cliente recebe essa
+   * revisão na resposta. Um bump extra aqui fazia a revisão andar dois passos
+   * num único delta, e o cliente reexibia as recompensas do passe como novas.
    */
   private async finalizeChapter2Profile(profile: Profile): Promise<Profile> {
     if (profile.profileId !== "athena") return profile;
@@ -147,9 +138,8 @@ export class ProfileRepository {
       const currencyChanges: ProfileChange[] = [];
       const attributes = working.stats.attributes;
 
-      // 1) nível e tier andam juntos nos dois sentidos.
-      //    Comprar tier grava book_level acima do nível; aqui o nível (e o
-      //    accountLevel) sobe para acompanhar, sem esperar o próximo XP.
+      // 1) nível e tier andam juntos nos dois sentidos (rede de segurança):
+      //    comprar tier grava book_level acima do nível; aqui o nível acompanha.
       let effectiveLevel = level;
       const rawBookLevel = attributes.book_level;
       if (
@@ -216,7 +206,7 @@ export class ProfileRepository {
         }
       }
 
-      // 5) recompensas dos tiers alcançados (claims por season:track:level evitam repetir)
+      // 5) recompensas dos tiers alcançados
       const reconciled = reconcileBattlePassRewards(
         working,
         currency,
@@ -244,7 +234,6 @@ export class ProfileRepository {
       }
 
       if (changes.length === 0) return profile;
-      bumpRevision(working);
       return working;
     } catch (error) {
       console.warn(

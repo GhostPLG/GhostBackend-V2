@@ -5,20 +5,11 @@ import type {
   BattlePassRewardTier,
 } from "../../domain/profile/commands";
 
-/**
- * Recompensa de nível de season (o `seasonRewards` do AthenaSeason<N>, os emblemas
- * de banner de 100/150/200/250/300 na 12.41): concedida ao alcançar `level`, que é
- * o nível de season e não o tier do passe.
- */
 export interface BattlePassSeasonReward {
   level: number;
   rewards: BattlePassRewardTier;
 }
 
-/**
- * O que o loader entrega: o contrato BattlePassRewardTable mais os campos que só
- * existem em seasons XP-only (12.x).
- */
 export interface BattlePassRewardConfig extends BattlePassRewardTable {
   seasonRewards: BattlePassSeasonReward[];
   xpOnlySeason: boolean;
@@ -33,6 +24,18 @@ export interface BattlePassRewardConfig extends BattlePassRewardTable {
  * sem precisar mexer no commands.ts.
  */
 const STAR_THRESHOLD_DISABLED = 2_000_000_000;
+
+/**
+ * Oferta do Battle Bundle (Battle Pass + 25 tiers, 2800 V-Bucks) por season.
+ * A 12.41 tinha esse bundle na loja, mas o objeto `season` do athena.json da
+ * build só lista os ids do passe e do tier avulso. Sem o id, a loja não gera a
+ * oferta (getSeasonConfigBattlePassOffers só cria o bundle se ele existir).
+ * É um id interno nosso: o cliente compra o offerId que servimos no catálogo e
+ * a validação de compra é feita aqui contra este valor.
+ */
+const BUNDLE_OFFER_IDS: Record<number, string> = {
+  12: "A4C1E9F27B3D4A5E8C6B1D9F0E2A7C53",
+};
 
 const configPath = (season: number) =>
   path.join(
@@ -165,12 +168,6 @@ const parsePositiveInteger = (value: unknown, fallback: number): number =>
 
 /**
  * Tabela placeholder usada quando Config/battlepass_seasonN.json não existe.
- *
- * A validação do loader exige ao menos 1 tier e uma curva de XP não vazia, então
- * não dá para devolver lista vazia. Aqui sai uma tabela com a forma da season 12
- * (100 tiers, sem recompensas) e curva neutra: o QueryProfile do athena volta e o
- * lobby abre, mas o passe não entrega item nenhum até o JSON real ser gerado a
- * partir do gamedata do build.
  */
 const PLACEHOLDER_TIER_COUNT = 100;
 const PLACEHOLDER_XP_PER_LEVEL = 1000;
@@ -238,9 +235,6 @@ export const getBattlePassRewardTable = (
 
   const paidRewards = validateRewardTiers(parsed.paidRewards, "paidRewards");
   const freeRewards = validateRewardTiers(parsed.freeRewards, "freeRewards");
-  // As duas trilhas têm de ter o mesmo número de tiers (o book_level indexa as
-  // duas). Em vez de derrubar o QueryProfile do athena, a menor é completada
-  // com tiers vazios: o passe abre e só o tier sem par fica sem recompensa.
   const tierCount = Math.max(paidRewards.length, freeRewards.length);
   while (paidRewards.length < tierCount) paidRewards.push({});
   while (freeRewards.length < tierCount) freeRewards.push({});
@@ -257,12 +251,15 @@ export const getBattlePassRewardTable = (
     season
   );
   const xpOnlySeason = parsed.xpOnlySeason === true;
+  const bundleOfferId =
+    typeof battleBundleOfferId === "string"
+      ? battleBundleOfferId
+      : BUNDLE_OFFER_IDS[season];
 
   return {
-    ...(typeof battleBundleOfferId === "string" ? { battleBundleOfferId } : {}),
+    ...(bundleOfferId ? { battleBundleOfferId: bundleOfferId } : {}),
     battlePassOfferId,
     tierOfferId,
-    // Season XP-only não tem Battle Star: o tier sobe com o nível de season.
     battleStarsPerTier: xpOnlySeason
       ? STAR_THRESHOLD_DISABLED
       : battleStarsPerTier,
