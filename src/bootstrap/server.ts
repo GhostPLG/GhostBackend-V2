@@ -19,10 +19,10 @@ import { PROFILE_IDS } from "../infrastructure/catalog/fortnite";
 import { profileLoader } from "../infrastructure/catalog/ProfileLoader";
 import { createConsecutiveLogFilter } from "../infrastructure/logging/consecutiveLogFilter";
 import { battlePassXpLootMiddleware } from "../transport/http/middleware/battlePassXpLoot";
+import { chapter2LevelDeltaMiddleware } from "../transport/http/middleware/chapter2LevelDelta";
 
 const app = express();
 const logRequest = createConsecutiveLogFilter();
-
 // Limiter mais restritivo para endpoints críticos
 const oauthLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -44,7 +44,6 @@ app.use((req, _res, next) => {
   logRequest(key, `[req] ${req.method} ${req.originalUrl}`);
   next();
 });
-
 const cloudStorageUploadParser = express.raw({
   type: () => true,
   limit: "10mb",
@@ -59,7 +58,6 @@ app.use((req, res, next) => {
   }
   next();
 });
-
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
@@ -69,6 +67,9 @@ app.use(oauthLimiter);
 
 // Corrige a resposta dos perfis: XP de temporada também entra no lootList.
 app.use(battlePassXpLootMiddleware);
+
+// Chapter 2: level/accountLevel no delta da compra de tier do passe.
+app.use(chapter2LevelDeltaMiddleware);
 
 app.use(oauthRouter);
 app.use(accountRouter);
@@ -119,7 +120,6 @@ const shutdown = (reason: string, err?: unknown): void => {
   shuttingDown = true;
 
   console.error(`[fatal] ${reason}`, err instanceof Error ? err.stack : err);
-
   server.close(() => {
     console.error("[fatal] servidor fechado, encerrando");
     process.exit(1);
