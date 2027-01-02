@@ -25,6 +25,7 @@ import { createConsecutiveLogFilter } from "../infrastructure/logging/consecutiv
 import { battlePassXpLootMiddleware } from "../transport/http/middleware/battlePassXpLoot";
 import { chapter2LevelDeltaMiddleware } from "../transport/http/middleware/chapter2LevelDelta";
 import { warmupBotsMiddleware } from "../transport/http/middleware/warmupBots";
+import { questDiagMiddleware } from "../transport/http/middleware/questDiag";
 
 const app = express();
 const logRequest = createConsecutiveLogFilter();
@@ -92,6 +93,9 @@ app.use(chapter2LevelDeltaMiddleware);
 
 // Warmup do matchmaking: bots.count vem do env (0 por padrão) na hora da resposta.
 app.use(warmupBotsMiddleware);
+
+// Diagnóstico: loga o corpo das rotas de progresso de quest (antes dos handlers).
+app.use(questDiagMiddleware);
 
 app.use(oauthRouter);
 app.use(accountRouter);
