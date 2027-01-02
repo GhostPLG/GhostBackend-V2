@@ -7,7 +7,12 @@ import {
   ProfileId,
 } from "../../../infrastructure/catalog/fortnite";
 import { deltaUpdate } from "../../../domain/profile/envelope";
-import { advanceDailyQuestObjectives } from "../../../domain/profile/commands";
+import {
+  advanceDailyQuestObjectives,
+  claimDailyQuestReward,
+} from "../../../domain/profile/commands";
+import type { ProfileChange } from "../../../domain/profile/Profile";
+import { getBattlePassRewardTable } from "../../../infrastructure/catalog/BattlePassRewards";
 import { resolveAdapter } from "../../../domain/build/adapter";
 import { Profile } from "../../../domain/profile/Profile";
 import { epicError } from "../middleware/error";
@@ -61,6 +66,69 @@ const servedAccountId = (req: AuthenticatedRequest): string => {
   if (isAccountId(fromPath)) return fromPath.toLowerCase();
   const fromToken = req.account?.accountId ?? "";
   return isAccountId(fromToken) ? fromToken.toLowerCase() : "";
+};
+
+/**
+ * Resgata as diarias que ficaram em Completed.
+ *
+ * O advanceDailyQuestObjectives leva a quest para Completed quando o objetivo bate o alvo, mas o
+ * premio dela (AccountResource:athenaseasonalxp no config da season) so e creditado no claim -
+ * claimDailyQuestReward. Sem isso a quest sai da lista de ativas sem dar XP, e o jogador ve "a
+ * missao sumiu e o nivel nao mudou".
+ *
+ * Aqui a quest vira Claimed e o XP sazonal (e as estrelas) entram no perfil na mesma resposta.
+ */
+const claimCompletedQuest = async (
+  accountId: string,
+  profile: Profile,
+  season: number,
+  baseChanges: ProfileChange[]
+): Promise<{ profile: Profile; changes: ProfileChange[]; claimed: number; active: number }> => {
+  let current = profile;
+  const changes: ProfileChange[] = [...baseChanges];
+  let claimed = 0;
+
+  try {
+    const completed = Object.entries(current.items)
+      .filter(([, item]) => item?.attributes?.quest_state === "Completed")
+      .map(([itemId]) => itemId);
+    if (completed.length === 0) {
+      return { profile: current, changes, claimed, active: 0 };
+    }
+
+    const table = getBattlePassRewardTable(season);
+    if (!table) return { profile: current, changes, claimed, active: 0 };
+
+    let currency = await loadOrSeedProfile(accountId, "common_core", season);
+    let currencyDirty = false;
+
+    for (const itemId of completed) {
+      const claim = claimDailyQuestReward(current, currency, itemId, table);
+      if (!claim.ok) {
+        console.log(
+          `[gs][quests] claim ignorado | account=${accountId} | quest=${itemId} | motivo=${claim.reason}`
+        );
+        continue;
+      }
+      current = claim.changedProfile;
+      changes.push(...claim.profileChanges);
+      currency = claim.changedCurrencyProfile;
+      if (claim.currencyProfileChanges.length > 0) currencyDirty = true;
+      claimed += 1;
+      console.log(
+        `[gs][quests] claim | account=${accountId} | quest=${itemId} | template=${claim.questTemplateId} | stars=${claim.battleStarsAwarded} | loot=${claim.lootItems.length}`
+      );
+    }
+
+    if (claimed > 0) {
+      await profiles.save(current);
+      if (currencyDirty) await profiles.save(currency);
+    }
+  } catch (error) {
+    console.log(`[gs][quests] claim falhou: ${(error as Error).message}`);
+  }
+
+  return { profile: current, changes, claimed, active: 0 };
 };
 
 dedicatedServerRouter.post(
@@ -127,16 +195,30 @@ dedicatedServerRouter.post(
               16027
             );
           }
-          if (result.profileChanges.length === 0) {
-            return res.json(deltaUpdate(profile, profile.rvn, []));
-          }
-          const saved = await profiles.saveIfRevision(result.changedProfile, profile.rvn);
-          if (!saved) continue;
 
-          console.log(
-            `[gs][quests] account=${accountId} | advances=${advances.length} | changes=${result.profileChanges.length}`
+          let saved = profile;
+          if (result.profileChanges.length > 0) {
+            const written = await profiles.saveIfRevision(
+              result.changedProfile,
+              profile.rvn
+            );
+            if (!written) continue;
+            saved = written;
+          }
+
+          // Resgata as diarias que fecharam: vira Claimed e credita o XP sazonal do premio.
+          const claimed = await claimCompletedQuest(
+            accountId,
+            saved,
+            adapter.season,
+            result.profileChanges
           );
-          return res.json(deltaUpdate(saved, profile.rvn, result.profileChanges));
+
+          const attributes = claimed.profile.stats.attributes as Record<string, any>;
+          console.log(
+            `[gs][quests] account=${accountId} | advances=${advances.length} | changes=${claimed.changes.length} | claims=${claimed.claimed} | level=${attributes.level ?? "-"} xp=${attributes.xp ?? "-"} book_level=${attributes.book_level ?? "-"}`
+          );
+          return res.json(deltaUpdate(claimed.profile, profile.rvn, claimed.changes));
         }
         return epicError(
           res,
