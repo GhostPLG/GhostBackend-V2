@@ -12,24 +12,18 @@ import {
 /**
  * Relatório de fim de partida da GS (CoreV2): POST /fortnite/api/game/v2/battleroyale/recordresults.
  *
- * O que a GS manda (FortGameModeAthena.cpp, MatchResultsUrl):
+ * Corpo (FortGameModeAthena.cpp, MatchResultsUrl):
  *   { playlistId, results: [{ accountId, place, kills, botKills, secondsAlive,
  *       playersOutlived?, side, accoladeXp?, accolades?: [{ templateId, count, medal }] }],
  *     countWins, matchId }
- * E, desde o Chapter 2 (11.00), também um relatório só de XP (xpOnly: true), com accoladeXp e
- * accolades: é o XP que a partida deu e as medalhas (acoladas) que o jogador ganhou — o que
- * aparece como Match XP e Medals na tela de fim de partida.
+ * e, do Chapter 2 em diante, um relatório só de XP (xpOnly: true) com accoladeXp e accolades.
  *
- * O que o Core-Backend faz com isso (services/fortnite/battleroyale.js): o virtual XP do
- * resultado (accoladeXp) substitui a fórmula de colocação/kills/tempo; as medalhas furam o
- * cartão de diárias (punchMedals) e o XP delas soma; o total vira XP de temporada
- * (addSeasonXp) e, depois, reconcentra as recompensas do passe (reconcileBattlePassRewards); a
- * resposta volta em FAthenaRewardResult para a tela de fim de partida preencher.
+ * Contrato do Core-Backend (services/fortnite/battleroyale.js): accoladeXp é o XP da partida e
+ * vira XP de temporada (level/xp/accountLevel), os níveis dão estrelas do passe (book_level/book_xp)
+ * e as recompensas de tier são reconciliadas; a resposta é FAthenaRewardResult.
  *
- * O GhostBackend tinha só as rotas do GhostGS/Erbium (internal/gs/...) e a de diarias: nao havia
- * aplicacao de XP de temporada nem leitura de accoladeXp/accolades. Esta rota cobre o caso com
- * XP/medalhas; quando o report nao traz nenhum dos dois, ela passa adiante (next()) e o
- * gameServerRouter existente trata o resultado como antes.
+ * Se o relatório não traz accoladeXp/accolades/xpOnly, passa adiante (next()) e o gameServerRouter
+ * cuida só das diárias, como antes.
  */
 export const matchRewardsRouter = Router();
 const profiles = new ProfileRepository();
@@ -47,9 +41,6 @@ const setStatChange = (changes: ProfileChange[], name: string, value: unknown): 
   changes.push({ changeType: "statModified", name, value });
 };
 
-// Tabela do passe por temporada. O loader existe em infrastructure/catalog/BattlePassRewards.ts,
-// mas o export muda de nome entre versoes do fork; procuramos pelos nomes usuais e logamos qual
-// foi usado (appears once, entao o log diz se resolveu).
 let cachedTable: { season: number; table: BattlePassRewardTable } | null = null;
 
 const loadBattlePassTable = async (season: number): Promise<BattlePassRewardTable | null> => {
@@ -83,9 +74,8 @@ const loadBattlePassTable = async (season: number): Promise<BattlePassRewardTabl
   return null;
 };
 
-// Curva de XP de temporada (o mesmo que grantSeasonXpToProfile do commands.ts): sobe de nivel ate
-// a tabela da temporada, carrega accountLevel junto e devolve quantas estrelas do passe os
-// niveis ganhos dao (2 por nivel, +3 a cada 5, +8 a cada 10).
+// Curva de XP de temporada: sobe level/xp/accountLevel e devolve quantas estrelas do passe os
+// níveis ganhos valem (2 por nível, +3 a cada 5, +8 a cada 10).
 const applySeasonXp = (
   profile: Profile,
   seasonXp: number,
@@ -124,8 +114,13 @@ const applySeasonXp = (
   return levelsGained * 2 + fifth * 3 + tenth * 8;
 };
 
-// Estrelas do passe (battleStarsPerTier, book_level, book_xp).
-const applyBattleStars = (profile: Profile, stars: number, table: BattlePassRewardTable, changes: ProfileChange[]): void => {
+// Estrelas do passe (battleStarsPerTier -> book_level/book_xp).
+const applyBattleStars = (
+  profile: Profile,
+  stars: number,
+  table: BattlePassRewardTable,
+  changes: ProfileChange[]
+): void => {
   if (stars <= 0) return;
   const attributes = profile.stats.attributes as Record<string, any>;
   const maxTier = Math.max(table.paidRewards.length, table.freeRewards.length);
@@ -148,11 +143,16 @@ const applyBattleStars = (profile: Profile, stars: number, table: BattlePassRewa
 const count = (value: unknown, max: number): number | null =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= max ? value : null;
 
-const loadOrSeed = async (accountId: string, profileId: "athena" | "common_core", season: number): Promise<Profile> => {
+const loadOrSeed = async (
+  accountId: string,
+  profileId: "athena" | "common_core",
+  season: number
+): Promise<Profile> => {
   const loaded = await profiles.load(accountId, profileId);
   if (loaded && loaded.rvn !== 0) return loaded;
   const seeded = seedProfile(accountId, profileId, season);
-  return (await profiles.save({ ...seeded, rvn: 1, commandRevision: 1 })) ?? seeded;
+  const initialized: Profile = { ...seeded, rvn: 1, commandRevision: 1 };
+  return (await profiles.save(initialized)) ?? initialized;
 };
 
 matchRewardsRouter.post(
@@ -165,22 +165,26 @@ matchRewardsRouter.post(
         (r) => typeof r.accoladeXp === "number" || Array.isArray(r.accolades) || r.xpOnly === true
       );
       if (!hasXpEvents) {
-        // Sem XP/medalhas no relatorio: deixa o gameServerRouter cuidar (diarias por resultado).
         return next();
       }
 
       const adapter = resolveAdapter(undefined);
       const playlistId = count(body.playlistId, 100000) ?? 0;
-      const matchId = typeof body.matchId === "string" && /^[a-z0-9_-]{1,128}$/i.test(body.matchId) ? body.matchId : undefined;
+      const matchId =
+        typeof body.matchId === "string" && /^[a-z0-9_-]{1,128}$/i.test(body.matchId)
+          ? body.matchId
+          : undefined;
       const answered: Array<Record<string, unknown>> = [];
 
       for (const raw of results) {
-        const accountId = typeof raw.accountId === "string" && isAccountId(raw.accountId) ? raw.accountId.toLowerCase() : "";
+        const accountId =
+          typeof raw.accountId === "string" && isAccountId(raw.accountId)
+            ? raw.accountId.toLowerCase()
+            : "";
         if (!accountId) continue;
 
         const place = count(raw.place, 1000);
         const kills = count(raw.kills, 1000);
-        const secondsAlive = count(raw.secondsAlive, 24 * 60 * 60) ?? 0;
         const accoladeXp = count(raw.accoladeXp, 10_000_000);
         const accolades = Array.isArray(raw.accolades) ? raw.accolades.filter(isRecord) : [];
 
@@ -192,8 +196,9 @@ matchRewardsRouter.post(
         const beforeBookLevel = Number(athena.stats.attributes?.book_level ?? 1);
         const beforeStars = Number(athena.stats.attributes?.book_xp ?? 0);
         const changes: ProfileChange[] = [];
+        const currencyChanges: ProfileChange[] = [];
 
-        // 1) Diarias que contam por resultado de partida (place/kills).
+        // 1) Diárias que contam por resultado de partida (place/kills).
         if (place !== null && kills !== null) {
           const mode = playlistId === 10 ? "duo" : playlistId === 2 ? "solo" : "other";
           const questResult = updateDailyQuestsFromMatchResult(athena, {
@@ -208,8 +213,8 @@ matchRewardsRouter.post(
           }
         }
 
-        // 2) XP da partida (accoladeXp) e XP das medalhas no XP de temporada, depois as estrelas
-        //    do passe e as recompensas de tier.
+        // 2) XP da partida -> XP de temporada -> estrelas do passe -> recompensas de tier.
+        //    reconcileBattlePassRewards MUTA os perfis no lugar e devolve só as listas de mudanças.
         let seasonXp = 0;
         if (accoladeXp !== null && accoladeXp > 0) {
           const table = await loadBattlePassTable(season);
@@ -218,15 +223,25 @@ matchRewardsRouter.post(
             const starsFromLevels = applySeasonXp(athena, accoladeXp, table, changes);
             applyBattleStars(athena, starsFromLevels, table, changes);
             const reconciled = reconcileBattlePassRewards(athena, currency, table, season);
-            athena = reconciled.changedProfile;
             changes.push(...reconciled.athenaChanges);
+            currencyChanges.push(...reconciled.commonCoreChanges);
           } else {
-            console.log(`[match][xp] sem tabela do passe | season=${season} | accoladeXp nao aplicado | account=${accountId}`);
+            console.log(
+              `[match][xp] sem tabela do passe | season=${season} | accoladeXp nao aplicado | account=${accountId}`
+            );
           }
         }
 
         bumpRevision(athena);
-        await profiles.saveIfRevision(athena, (await profiles.load(accountId, "athena")).rvn);
+        const savedAthena = await profiles.save(athena);
+        if (!savedAthena) {
+          console.log(`[match][xp] falha ao salvar athena | account=${accountId}`);
+          continue;
+        }
+        if (currencyChanges.length > 0) {
+          bumpRevision(currency);
+          await profiles.save(currency);
+        }
 
         const after = athena.stats.attributes as Record<string, any>;
         answered.push({
@@ -241,7 +256,7 @@ matchRewardsRouter.post(
         });
 
         console.log(
-          `[match][xp] account=${accountId} | playlist=${playlistId} | place=${place ?? "-"} | kills=${kills ?? "-"} | accoladeXp=${accoladeXp ?? 0} | accolades=${accolades.length} | seasonXp=${seasonXp} | changes=${changes.length}`
+          `[match][xp] account=${accountId} | playlist=${playlistId} | place=${place ?? "-"} | kills=${kills ?? "-"} | accoladeXp=${accoladeXp ?? 0} | accolades=${accolades.length} | seasonXp=${seasonXp} | changes=${changes.length} | currencyChanges=${currencyChanges.length}`
         );
       }
 
