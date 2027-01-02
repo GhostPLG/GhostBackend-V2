@@ -12,6 +12,7 @@ import { contentRouter } from "../transport/http/routes/content";
 import { mcpRouter } from "../transport/http/routes/mcp";
 import { loadoutsRouter } from "../transport/http/routes/loadouts";
 import { dedicatedServerRouter } from "../transport/http/routes/dedicatedServer";
+import { questClientRouter } from "../transport/http/routes/questClient";
 import { matchmakingRouter } from "../transport/http/routes/matchmaking";
 import { attachWebSocket } from "../transport/ws";
 import { gameRouter } from "../transport/http/routes/game";
@@ -98,6 +99,9 @@ app.use(gameRouter);
 app.use(cloudstorageRouter);
 app.use(gameServerRouter);
 app.use(dedicatedServerRouter);
+// Stat events das quests do cliente (UpdateQuestClientObjectives) precisam vencer o `/:command`
+// genérico do mcpRouter, que responderia delta vazio.
+app.use(questClientRouter);
 // Presets do locker (CopyCosmeticLoadout etc.) precisam vir ANTES do mcpRouter,
 // que tem a rota genérica /:command que responderia delta vazio.
 app.use(loadoutsRouter);
