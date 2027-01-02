@@ -18,12 +18,19 @@ import {
  *     countWins, matchId }
  * e, do Chapter 2 em diante, um relatório só de XP (xpOnly: true) com accoladeXp e accolades.
  *
- * Contrato do Core-Backend (services/fortnite/battleroyale.js): accoladeXp é o XP da partida e
- * vira XP de temporada (level/xp/accountLevel), os níveis dão estrelas do passe (book_level/book_xp)
- * e as recompensas de tier são reconciliadas; a resposta é FAthenaRewardResult.
+ * O que o Core-Backend faz (services/fortnite/battleroyale.js):
+ *   - accoladeXp (XP do componente de XP) é o XP da partida, com o season_match_boost (percentual)
+ *     por cima: earnedXp = floor(accoladeXp * (1 + boost/100));
+ *   - as medalhas (accolades com medal: true) furam o punch card diário
+ *     (MedalsPunchCard:dailypunchcard, atributo medal_punch_list) e dão o XP de cada furo;
+ *   - o XP supercharged (atributo rested_xp) reduz-se ao multiplicar o XP da partida; sobra o
+ *     bonus; o que sobrar volta como rested_xp;
+ *   - o total vira XP de temporada (level/xp/accountLevel), os niveis viram estrelas do passe
+ *     (book_level/book_xp) e as recompensas de tier são reconciliadas;
+ *   - a resposta volta em FAthenaRewardResult com os grupos (rewardSource/score/seasonXp/bookXp).
  *
- * Se o relatório não traz accoladeXp/accolades/xpOnly, passa adiante (next()) e o gameServerRouter
- * cuida só das diárias, como antes.
+ * Sem accoladeXp (builds antigos), o XP sai da formula de colocação/kills/tempo, com os mesmos
+ * rewardSources.
  */
 export const matchRewardsRouter = Router();
 const profiles = new ProfileRepository();
@@ -32,6 +39,21 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const isAccountId = (value: string): boolean => /^[0-9a-f]{32}$/i.test(value);
 
+// ERewardSource do 11.00+ (build 12.41): a ordem do enum no proprio build.
+const REWARD_SOURCE = {
+  MinutesPlayed: 1,
+  TeamKills: 3,
+  Placement: 6,
+  Medals: 7,
+  FirstWin: 8,
+  SeasonLevelUp: 9,
+  BookLevelUp: 10,
+  MatchXP: 11,
+} as const;
+
+const PUNCH_CARD_TEMPLATE = "medalspunchcard:dailypunchcard";
+const DEFAULT_PUNCHES = 10;
+
 const setStatChange = (changes: ProfileChange[], name: string, value: unknown): void => {
   const existing = changes.find((c) => c.changeType === "statModified" && c.name === name);
   if (existing) {
@@ -39,6 +61,22 @@ const setStatChange = (changes: ProfileChange[], name: string, value: unknown): 
     return;
   }
   changes.push({ changeType: "statModified", name, value });
+};
+
+const setAttrChange = (
+  changes: ProfileChange[],
+  itemId: string,
+  attributeName: string,
+  attributeValue: unknown
+): void => {
+  const existing = changes.find(
+    (c) => c.changeType === "itemAttrChanged" && c.itemId === itemId && c.attributeName === attributeName
+  );
+  if (existing) {
+    existing.attributeValue = attributeValue;
+    return;
+  }
+  changes.push({ changeType: "itemAttrChanged", itemId, attributeName, attributeValue });
 };
 
 let cachedTable: { season: number; table: BattlePassRewardTable } | null = null;
@@ -140,6 +178,100 @@ const applyBattleStars = (
   setStatChange(changes, "book_xp", total);
 };
 
+/**
+ * O punch card diário: item MedalsPunchCard:dailypunchcard, atributo medal_punch_list (array com
+ * um templateId de medalha por furo, "" quando vazio). Se o perfil não tem o item, a partida não
+ * cria um: as medalhas ficam contadas no log.
+ * Devolve o XP dos furos (curva punchCard.xp da tabela, se vier) e quantos furou.
+ */
+const punchMedals = (
+  profile: Profile,
+  accolades: Record<string, unknown>[],
+  table: BattlePassRewardTable,
+  changes: ProfileChange[]
+): { xp: number; punches: number; punched: string[] } => {
+  const result = { xp: 0, punches: 0, punched: [] as string[] };
+  const medals = accolades.filter(
+    (a) => a.medal === true && typeof a.templateId === "string" && (a.templateId as string).length > 0
+  );
+  if (medals.length === 0) return result;
+
+  const itemId = Object.keys(profile.items).find(
+    (id) => profile.items[id]?.templateId?.toLowerCase() === PUNCH_CARD_TEMPLATE
+  );
+  if (!itemId) return result;
+
+  const item = profile.items[itemId];
+  const attributes = item.attributes as Record<string, any>;
+  const card: any = (table as any).punchCard ?? {};
+  const punches = Number.isInteger(card?.punches) && card.punches > 0 ? card.punches : DEFAULT_PUNCHES;
+  const list: string[] = Array.isArray(attributes.medal_punch_list)
+    ? [...attributes.medal_punch_list]
+    : [];
+  while (list.length < punches) list.push("");
+
+  const curveValue = (keys: unknown, punch: number): number => {
+    const points = (Array.isArray(keys) ? keys : [])
+      .filter((k: any) => k && Number.isFinite(k.punch) && Number.isFinite(k.value))
+      .sort((a: any, b: any) => a.punch - b.punch);
+    if (points.length === 0) return 0;
+    if (punch <= points[0].punch) return points[0].value;
+    if (punch >= points[points.length - 1].punch) return points[points.length - 1].value;
+    for (let i = 1; i < points.length; i += 1) {
+      if (punch <= points[i].punch) {
+        const from = points[i - 1];
+        const to = points[i];
+        if (to.punch === from.punch) return to.value;
+        return Math.round(
+          from.value + ((to.value - from.value) * (punch - from.punch)) / (to.punch - from.punch)
+        );
+      }
+    }
+    return points[points.length - 1].value;
+  };
+
+  for (const medal of medals) {
+    const templateId = String(medal.templateId);
+    const count = Math.max(0, Number(medal.count) || 0);
+    for (let i = 0; i < Math.min(count, punches); i += 1) {
+      const slot = list.indexOf("");
+      if (slot < 0) break;
+      list[slot] = templateId;
+      result.xp += Math.round(curveValue(card?.xp, slot + 1));
+      result.punched.push(templateId);
+      result.punches += 1;
+    }
+  }
+
+  if (result.punches > 0) {
+    attributes.medal_punch_list = list;
+    setAttrChange(changes, itemId, "medal_punch_list", list);
+  }
+  return result;
+};
+
+// Formula de XP de partida (Core-Backend): 5 por minuto vivo, 50 por eliminação, 300 pela vitória,
+// 100 dentro da primeira colocação do playlist (solo top 10, duo top 5, squad top 3) e 50 na segunda.
+const MATCH_PLACEMENTS: Record<number, readonly [number, number]> = {
+  2: [10, 25],
+  10: [5, 12],
+  9: [3, 6],
+};
+
+const matchXpAwards = (
+  playlistId: number,
+  { place, kills, secondsAlive }: { place: number; kills: number; secondsAlive: number }
+): Array<{ rewardSource: number; xp: number }> => {
+  const [first, second] = MATCH_PLACEMENTS[playlistId] ?? [0, 0];
+  const placement = place === 1 ? 300 : place <= first ? 100 : place <= second ? 50 : 0;
+  const awards = [
+    { rewardSource: REWARD_SOURCE.MinutesPlayed, xp: Math.floor(secondsAlive / 60) * 5 },
+    { rewardSource: REWARD_SOURCE.TeamKills, xp: kills * 50 },
+    { rewardSource: REWARD_SOURCE.Placement, xp: placement },
+  ].filter(({ xp }) => xp > 0);
+  return awards;
+};
+
 const count = (value: unknown, max: number): number | null =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= max ? value : null;
 
@@ -185,6 +317,7 @@ matchRewardsRouter.post(
 
         const place = count(raw.place, 1000);
         const kills = count(raw.kills, 1000);
+        const secondsAlive = count(raw.secondsAlive, 24 * 60 * 60) ?? 0;
         const accoladeXp = count(raw.accoladeXp, 10_000_000);
         const accolades = Array.isArray(raw.accolades) ? raw.accolades.filter(isRecord) : [];
 
@@ -213,21 +346,59 @@ matchRewardsRouter.post(
           }
         }
 
-        // 2) XP da partida -> XP de temporada -> estrelas do passe -> recompensas de tier.
+        // 2) XP da partida -> boost -> supercharged -> medalhas -> estrelas -> tier rewards.
         //    reconcileBattlePassRewards MUTA os perfis no lugar e devolve só as listas de mudanças.
+        let earnedXp = 0;
+        if (accoladeXp !== null) {
+          earnedXp = accoladeXp;
+        } else if (place !== null && kills !== null) {
+          earnedXp = matchXpAwards(playlistId, { place, kills, secondsAlive }).reduce(
+            (sum, a) => sum + a.xp,
+            0
+          );
+        }
+
         let seasonXp = 0;
-        if (accoladeXp !== null && accoladeXp > 0) {
+        let medalXp = 0;
+        let punches = 0;
+        let punched: string[] = [];
+        const attributes = athena.stats.attributes as Record<string, any>;
+        if (earnedXp > 0) {
           const table = await loadBattlePassTable(season);
           if (table) {
-            seasonXp += accoladeXp;
-            const starsFromLevels = applySeasonXp(athena, accoladeXp, table, changes);
+            // season_match_boost: percentual do passe (1.11+).
+            const boost = Math.max(0, Number(attributes.season_match_boost ?? 0) || 0);
+            const boosted = Math.floor(earnedXp * (1 + boost / 100));
+
+            // XP supercharged (rested_xp): tira o extra do rested_xp e soma ao XP.
+            let matchBonus = 0;
+            const restedConfig: any = (table as any).restedXp;
+            const multiplier = Number(restedConfig?.multiplier ?? 0) || 0;
+            const restedHeld = Math.max(0, Number(attributes.rested_xp ?? 0) || 0);
+            if (multiplier > 1 && restedHeld > 0) {
+              const extraRate = multiplier - 1;
+              matchBonus = Math.min(restedHeld, Math.floor(boosted * extraRate));
+              if (matchBonus > 0) {
+                attributes.rested_xp = restedHeld - matchBonus;
+                setStatChange(changes, "rested_xp", attributes.rested_xp);
+              }
+            }
+
+            // Medalhas: furam o punch card diário e dão o XP da curva.
+            const punch = punchMedals(athena, accolades, table, changes);
+            medalXp = punch.xp;
+            punches = punch.punches;
+            punched = punch.punched;
+
+            seasonXp = boosted + matchBonus + medalXp;
+            const starsFromLevels = applySeasonXp(athena, seasonXp, table, changes);
             applyBattleStars(athena, starsFromLevels, table, changes);
             const reconciled = reconcileBattlePassRewards(athena, currency, table, season);
             changes.push(...reconciled.athenaChanges);
             currencyChanges.push(...reconciled.commonCoreChanges);
           } else {
             console.log(
-              `[match][xp] sem tabela do passe | season=${season} | accoladeXp nao aplicado | account=${accountId}`
+              `[match][xp] sem tabela do passe | season=${season} | xp nao aplicado | account=${accountId}`
             );
           }
         }
@@ -244,6 +415,18 @@ matchRewardsRouter.post(
         }
 
         const after = athena.stats.attributes as Record<string, any>;
+        const awards =
+          accoladeXp !== null
+            ? [
+                { rewardSource: REWARD_SOURCE.MatchXP, xp: seasonXp - medalXp },
+                { rewardSource: REWARD_SOURCE.Medals, xp: medalXp },
+              ].filter(({ xp }) => xp > 0)
+            : matchXpAwards(playlistId, {
+                place: place ?? 1,
+                kills: kills ?? 0,
+                secondsAlive,
+              });
+
         answered.push({
           accountId,
           levelsGained: Math.max(0, Number(after.level ?? 1) - beforeLevel),
@@ -252,11 +435,18 @@ matchRewardsRouter.post(
           totalBookXpGained: Math.max(0, Number(after.book_xp ?? 0) - beforeStars),
           prePenaltySeasonXpGained: seasonXp,
           xpMultipliers: [],
-          rewards: [],
+          rewards: awards.map(({ rewardSource, xp }) => ({
+            rewardSource,
+            score: xp,
+            seasonXp: xp,
+            bookXp: 0,
+          })),
         });
 
         console.log(
-          `[match][xp] account=${accountId} | playlist=${playlistId} | place=${place ?? "-"} | kills=${kills ?? "-"} | accoladeXp=${accoladeXp ?? 0} | accolades=${accolades.length} | seasonXp=${seasonXp} | changes=${changes.length} | currencyChanges=${currencyChanges.length}`
+          `[match][xp] account=${accountId} | playlist=${playlistId} | place=${place ?? "-"} | kills=${kills ?? "-"} | accoladeXp=${accoladeXp ?? 0} | accolades=${accolades.length} | punches=${punches} | medalXp=${medalXp} | seasonXp=${seasonXp} | changes=${changes.length} | currencyChanges=${currencyChanges.length}${
+            punched.length > 0 ? ` | punched=${punched.join(",")}` : ""
+          }`
         );
       }
 
