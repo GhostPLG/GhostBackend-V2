@@ -28,14 +28,10 @@ import {
  * XP de temporada (level/xp/accountLevel), estrelas do passe (book_level/book_xp), recompensas de
  * tier, e a resposta em FAthenaRewardResult com os grupos de recompensa — inclusive os itens
  * concedidos no campo `items` de um grupo, no formato lootEntry do Core
- * ({ itemType, itemGuid, itemProfile, quantity }), que é o que a tela de fim de partida mostra.
+ * ({ itemType, itemGuid, itemProfile, quantity }).
  *
- * A daily de eliminação genérica (quest_s12_daily_elim) não chega no UpdateQuests: a GS conta
- * colocação e kills pelo resultado, então ela é avançada aqui (applyMatchResultQuests) e resgatada
- * (claim) na hora.
- *
- * Os itens de tier concedidos no dedicated_server/UpdateQuests (que chega antes) ficam pendentes
- * por conta e são devolvidos aqui, para a tela receber.
+ * Os itens de tier também geram um Giftbox:GB_BattlePass no common_core (o mesmo que comprar um
+ * tier), que é o que o cliente abre no lobby.
  */
 export const matchRewardsRouter = Router();
 const profiles = new ProfileRepository();
@@ -156,6 +152,20 @@ const applySeasonXp = (
   const levelsGained = level - currentLevel;
   const fifth = Math.floor((level + 5) / 10) - Math.floor((currentLevel + 5) / 10);
   const tenth = Math.floor(level / 10) - Math.floor(currentLevel / 10);
+  if ((table as any)?.xpOnlySeason === true) {
+    // Season 12: o tier do passe e o proprio nivel (sem Battle Stars).
+    const numBookLevels = Number((table as any)?.numBookLevels ?? 100) || 100;
+    const tier = Math.min(level, numBookLevels);
+    const bookXp = tier >= numBookLevels ? 0 : xp;
+    if (Number(attributes.book_level ?? 0) !== tier) {
+      attributes.book_level = tier;
+      setStatChange(changes, "book_level", tier);
+    }
+    if (Number(attributes.book_xp ?? 0) !== bookXp) {
+      attributes.book_xp = bookXp;
+      setStatChange(changes, "book_xp", bookXp);
+    }
+  }
   return levelsGained * 2 + fifth * 3 + tenth * 8;
 };
 
@@ -348,23 +358,13 @@ matchRewardsRouter.post(
         const beforeStars = Number(athena.stats.attributes?.book_xp ?? 0);
         const changes: ProfileChange[] = [];
         const currencyChanges: ProfileChange[] = [];
-        // Itens concedidos nesta partida, no formato lootEntry do Core-Backend.
-        const lootItems: Array<{
-          itemType: string;
-          itemGuid: string;
-          quantity: number;
-          itemProfile: string;
-        }> = [];
         let questClaims = 0;
 
         // Itens de tier concedidos no UpdateQuests (que chega antes): entram na resposta daqui.
         for (const pending of takePendingTierRewards(accountId)) {
-          lootItems.push({
-            itemType: pending.templateId,
-            itemGuid: pending.itemId,
-            quantity: pending.quantity,
-            itemProfile: "athena",
-          });
+          console.log(
+            `[match][xp] pending tier | account=${accountId} | ${pending.templateId} x${pending.quantity} (${pending.profile})`
+          );
         }
 
         if (place !== null && kills !== null) {
@@ -448,19 +448,11 @@ matchRewardsRouter.post(
             const tierGrant = grantMissingTierRewards(athena, currency, table, season);
             changes.push(...tierGrant.athenaChanges);
             currencyChanges.push(...tierGrant.currencyChanges);
-            for (const g of tierGrant.granted) {
-              lootItems.push({
-                itemType: g.templateId,
-                itemGuid: g.itemId,
-                quantity: g.quantity,
-                itemProfile: "athena",
-              });
-            }
             if (tierGrant.granted.length > 0) {
               console.log(
                 `[match][xp] tier rewards | account=${accountId} | count=${tierGrant.granted.length} | itens=${tierGrant.granted
-                  .map((g) => g.templateId)
-                  .join(",")}`
+                  .map((g) => `${g.templateId}x${g.quantity}`)
+                  .join(",")} | giftbox=${tierGrant.giftBoxId ?? "-"}`
               );
             }
           } else {
@@ -510,19 +502,6 @@ matchRewardsRouter.post(
             bookXp: 0,
           })
         );
-        if (lootItems.length > 0) {
-          // No Core-Backend os itens conquistados vao no grupo de FirstWin (8).
-          rewards.unshift({
-            rewardSource: REWARD_SOURCE.FirstWin,
-            score: 0,
-            seasonXp: 0,
-            bookXp: 0,
-            items: lootItems,
-          });
-          console.log(
-            `[match][xp] reward group | account=${accountId} | ${JSON.stringify(lootItems)}`
-          );
-        }
 
         answered.push({
           accountId,
@@ -536,7 +515,7 @@ matchRewardsRouter.post(
         });
 
         console.log(
-          `[match][xp] account=${accountId} | playlist=${playlistId} | place=${place ?? "-"} | kills=${kills ?? "-"} | accoladeXp=${accoladeXp ?? 0} | accolades=${accolades.length} | punches=${punches} | medalXp=${medalXp} | seasonXp=${seasonXp} | quests=${questClaims} | changes=${changes.length} | currencyChanges=${currencyChanges.length} | rewardItems=${lootItems.length}${
+          `[match][xp] account=${accountId} | playlist=${playlistId} | place=${place ?? "-"} | kills=${kills ?? "-"} | accoladeXp=${accoladeXp ?? 0} | accolades=${accolades.length} | punches=${punches} | medalXp=${medalXp} | seasonXp=${seasonXp} | quests=${questClaims} | changes=${changes.length} | currencyChanges=${currencyChanges.length}${
             punched.length > 0 ? ` | punched=${punched.join(",")}` : ""
           }`
         );

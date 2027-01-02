@@ -10,9 +10,13 @@ import type { BattlePassRewardTable } from "./commands";
  * itens nao (itemChanges=0, emote do tier 2 ausente). Como a chave ja existe, a reconciliacao nao
  * tenta mais. Esta funcao ignora as chaves e confere template por template: se o item nao esta no
  * perfil, adiciona. Idempotente - rodar de novo nao duplica nada.
+ *
+ * Alem disso, cria o Giftbox:GB_BattlePass no common_core com o lootList dos itens concedidos — e o
+ * giftbox que o cliente abre no lobby, o mesmo que a compra de tier (PurchaseCatalogEntry) gera.
  */
 const MTX_GIVEAWAY_TEMPLATE = "currency:mtxgiveaway";
 const MTX_CURRENCY_TEMPLATE = "currency:mtxpurchased";
+const GIFTBOX_TEMPLATE = "Giftbox:GB_BattlePass";
 
 const isStackable = (templateId: string): boolean => {
   const normalized = templateId.toLowerCase();
@@ -24,24 +28,34 @@ const findItemId = (profile: Profile, templateId: string): string | undefined =>
     (id) => profile.items[id]?.templateId?.toLowerCase() === templateId.toLowerCase()
   );
 
+const findMtxCurrencyId = (currency: Profile): string | undefined => {
+  const exact = findItemId(currency, MTX_CURRENCY_TEMPLATE);
+  if (exact) return exact;
+  return Object.keys(currency.items).find((id) =>
+    String(currency.items[id]?.templateId ?? "").toLowerCase().startsWith("currency:mtx")
+  );
+};
+
 export interface TierRewardGrant {
   tier: number;
   track: "free" | "paid";
   templateId: string;
   itemId: string;
   quantity: number;
+  profile: "athena" | "common_core";
 }
 
 export interface TierRewardGrantResult {
   athenaChanges: ProfileChange[];
   currencyChanges: ProfileChange[];
   granted: TierRewardGrant[];
+  giftBoxId: string | null;
 }
 
 /**
  * Itens concedidos no UpdateQuests que ainda nao foram mostrados. O ticket de fim de partida e o
- * recordresults (que responde FAthenaRewardResult, com os grupos de recompensa que a tela le); o
- * UpdateQuests chega antes dele. Aqui o que sobra do UpdateQuests espera pelo recordresults.
+ * recordresults (que responde FAthenaRewardResult); o UpdateQuests chega antes dele. Aqui o que
+ * sobra do UpdateQuests espera pelo recordresults.
  */
 const PENDING_TTL_MS = 15 * 60 * 1000;
 const pendingByAccount = new Map<string, { at: number; grants: TierRewardGrant[] }>();
@@ -68,7 +82,12 @@ export const grantMissingTierRewards = (
   table: BattlePassRewardTable | null,
   season: number
 ): TierRewardGrantResult => {
-  const result: TierRewardGrantResult = { athenaChanges: [], currencyChanges: [], granted: [] };
+  const result: TierRewardGrantResult = {
+    athenaChanges: [],
+    currencyChanges: [],
+    granted: [],
+    giftBoxId: null,
+  };
   if (!table) return result;
 
   const maxTier = Math.max(table.paidRewards?.length ?? 0, table.freeRewards?.length ?? 0);
@@ -97,8 +116,39 @@ export const grantMissingTierRewards = (
         if (qty <= 0) continue;
 
         if (templateId.toLowerCase() === MTX_GIVEAWAY_TEMPLATE) {
-          const existingId = findItemId(currency, MTX_CURRENCY_TEMPLATE);
-          if (!existingId) continue;
+          let existingId = findMtxCurrencyId(currency);
+          if (!existingId) {
+            existingId = randomUUID().replace(/-/g, "");
+            const created = {
+              templateId: "Currency:MtxPurchased",
+              attributes: {
+                max_level_bonus: 0,
+                level: 1,
+                item_seen: true,
+                xp: 0,
+                favorite: false,
+              },
+              quantity: qty,
+            };
+            currency.items[existingId] = created as any;
+            result.currencyChanges.push({
+              changeType: "itemAdded",
+              itemId: existingId,
+              item: created,
+            } as any);
+            result.granted.push({
+              tier,
+              track: track.name,
+              templateId,
+              itemId: existingId,
+              quantity: qty,
+              profile: "common_core",
+            });
+            console.log(
+              `[tier] v-bucks sem item de moeda no common_core: criado Currency:MtxPurchased | +${qty}`
+            );
+            continue;
+          }
           const item = currency.items[existingId];
           item.quantity = (Number(item.quantity) || 0) + qty;
           result.currencyChanges.push({
@@ -106,7 +156,14 @@ export const grantMissingTierRewards = (
             itemId: existingId,
             quantity: item.quantity,
           } as any);
-          result.granted.push({ tier, track: track.name, templateId, itemId: existingId, quantity: qty });
+          result.granted.push({
+            tier,
+            track: track.name,
+            templateId,
+            itemId: existingId,
+            quantity: qty,
+            profile: "common_core",
+          });
           continue;
         }
 
@@ -120,7 +177,14 @@ export const grantMissingTierRewards = (
             itemId: existingId,
             quantity: item.quantity,
           } as any);
-          result.granted.push({ tier, track: track.name, templateId, itemId: existingId, quantity: qty });
+          result.granted.push({
+            tier,
+            track: track.name,
+            templateId,
+            itemId: existingId,
+            quantity: qty,
+            profile: "athena",
+          });
           continue;
         }
 
@@ -139,9 +203,41 @@ export const grantMissingTierRewards = (
         };
         athena.items[itemId] = item as any;
         result.athenaChanges.push({ changeType: "itemAdded", itemId, item } as any);
-        result.granted.push({ tier, track: track.name, templateId, itemId, quantity: qty });
+        result.granted.push({
+          tier,
+          track: track.name,
+          templateId,
+          itemId,
+          quantity: qty,
+          profile: "athena",
+        });
       }
     }
+  }
+
+  // Giftbox com o loot dos itens concedidos — e o que o cliente abre no lobby, igual ao comprar
+  // um tier do passe (PurchaseCatalogEntry cria Giftbox:GB_BattlePass com lootList).
+  if (result.granted.length > 0) {
+    const giftBoxId = randomUUID().replace(/-/g, "");
+    const lootList = result.granted.map((g) => ({
+      itemType: g.templateId,
+      itemGuid: g.itemId,
+      itemProfile: g.profile,
+      quantity: g.quantity,
+    }));
+    const giftBox = {
+      templateId: GIFTBOX_TEMPLATE,
+      attributes: { max_level_bonus: 0, fromAccountId: "", lootList },
+      quantity: 1,
+    };
+    currency.items[giftBoxId] = giftBox as any;
+    result.currencyChanges.push({ changeType: "itemAdded", itemId: giftBoxId, item: giftBox } as any);
+    result.giftBoxId = giftBoxId;
+    console.log(
+      `[tier] giftbox criado | itemId=${giftBoxId} | loot=${lootList
+        .map((l) => l.itemType)
+        .join(",")}`
+    );
   }
 
   return result;
