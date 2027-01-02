@@ -13,6 +13,7 @@ import { mcpRouter } from "../transport/http/routes/mcp";
 import { loadoutsRouter } from "../transport/http/routes/loadouts";
 import { dedicatedServerRouter } from "../transport/http/routes/dedicatedServer";
 import { questClientRouter } from "../transport/http/routes/questClient";
+import { matchRewardsRouter } from "../transport/http/routes/matchRewards";
 import { matchmakingRouter } from "../transport/http/routes/matchmaking";
 import { attachWebSocket } from "../transport/ws";
 import { gameRouter } from "../transport/http/routes/game";
@@ -97,6 +98,9 @@ app.use(accountRouter);
 app.use(contentRouter);
 app.use(gameRouter);
 app.use(cloudstorageRouter);
+// O relatório de fim de partida com XP/medalhas (accoladeXp/accolades) precisa vir ANTES do
+// gameServerRouter, que trata o mesmo caminho só para diárias e recusaria um resultado sem place.
+app.use(matchRewardsRouter);
 app.use(gameServerRouter);
 app.use(dedicatedServerRouter);
 // Stat events das quests do cliente (UpdateQuestClientObjectives) precisam vencer o `/:command`
