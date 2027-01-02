@@ -28,6 +28,7 @@ export interface TierRewardGrant {
   tier: number;
   track: "free" | "paid";
   templateId: string;
+  itemId: string;
   quantity: number;
 }
 
@@ -81,7 +82,7 @@ export const grantMissingTierRewards = (
             itemId: existingId,
             quantity: item.quantity,
           } as any);
-          result.granted.push({ tier, track: track.name, templateId, quantity: qty });
+          result.granted.push({ tier, track: track.name, templateId, itemId: existingId, quantity: qty });
           continue;
         }
 
@@ -95,7 +96,7 @@ export const grantMissingTierRewards = (
             itemId: existingId,
             quantity: item.quantity,
           } as any);
-          result.granted.push({ tier, track: track.name, templateId, quantity: qty });
+          result.granted.push({ tier, track: track.name, templateId, itemId: existingId, quantity: qty });
           continue;
         }
 
@@ -114,7 +115,7 @@ export const grantMissingTierRewards = (
         };
         athena.items[itemId] = item as any;
         result.athenaChanges.push({ changeType: "itemAdded", itemId, item } as any);
-        result.granted.push({ tier, track: track.name, templateId, quantity: qty });
+        result.granted.push({ tier, track: track.name, templateId, itemId, quantity: qty });
       }
     }
   }

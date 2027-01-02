@@ -21,7 +21,9 @@ import { grantMissingTierRewards } from "../../../domain/profile/tierRewards";
  * Faz o que o Core-Backend faz (services/fortnite/battleroyale.js): accoladeXp com o
  * season_match_boost por cima, medalhas furando o punch card diário, XP supercharged (rested_xp),
  * XP de temporada (level/xp/accountLevel), estrelas do passe (book_level/book_xp), recompensas de
- * tier, e a resposta em FAthenaRewardResult com os grupos de recompensa.
+ * tier, e a resposta em FAthenaRewardResult com os grupos de recompensa — inclusive os itens
+ * concedidos no campo `items` de um grupo, que é o que a tela de fim de partida mostra como
+ * desbloqueado (como no Core-Backend, onde as umbrellas da vitória vão num grupo com items).
  */
 export const matchRewardsRouter = Router();
 const profiles = new ProfileRepository();
@@ -334,6 +336,13 @@ matchRewardsRouter.post(
         const beforeStars = Number(athena.stats.attributes?.book_xp ?? 0);
         const changes: ProfileChange[] = [];
         const currencyChanges: ProfileChange[] = [];
+        // Itens concedidos nesta partida, no formato de loot que a tela de fim de partida mostra.
+        const lootItems: Array<{
+          itemType: string;
+          itemGuid: string;
+          quantity: number;
+          itemProfile: string;
+        }> = [];
 
         if (place !== null && kills !== null) {
           const mode = playlistId === 10 ? "duo" : playlistId === 2 ? "solo" : "other";
@@ -400,6 +409,14 @@ matchRewardsRouter.post(
             const tierGrant = grantMissingTierRewards(athena, currency, table, season);
             changes.push(...tierGrant.athenaChanges);
             currencyChanges.push(...tierGrant.currencyChanges);
+            for (const g of tierGrant.granted) {
+              lootItems.push({
+                itemType: g.templateId,
+                itemGuid: g.itemId,
+                quantity: g.quantity,
+                itemProfile: "athena",
+              });
+            }
             if (tierGrant.granted.length > 0) {
               console.log(
                 `[match][xp] tier rewards | account=${accountId} | count=${tierGrant.granted.length} | itens=${tierGrant.granted
@@ -446,6 +463,24 @@ matchRewardsRouter.post(
                 secondsAlive,
               });
 
+        const rewards: Array<Record<string, unknown>> = awards.map(
+          ({ rewardSource, xp }) => ({
+            rewardSource,
+            score: xp,
+            seasonXp: xp,
+            bookXp: 0,
+          })
+        );
+        if (lootItems.length > 0) {
+          rewards.push({
+            rewardSource: REWARD_SOURCE.BookLevelUp,
+            score: 0,
+            seasonXp: 0,
+            bookXp: 0,
+            items: lootItems,
+          });
+        }
+
         answered.push({
           accountId,
           levelsGained: Math.max(0, Number(after.level ?? 1) - beforeLevel),
@@ -454,16 +489,11 @@ matchRewardsRouter.post(
           totalBookXpGained: Math.max(0, Number(after.book_xp ?? 0) - beforeStars),
           prePenaltySeasonXpGained: seasonXp,
           xpMultipliers: [],
-          rewards: awards.map(({ rewardSource, xp }) => ({
-            rewardSource,
-            score: xp,
-            seasonXp: xp,
-            bookXp: 0,
-          })),
+          rewards,
         });
 
         console.log(
-          `[match][xp] account=${accountId} | playlist=${playlistId} | place=${place ?? "-"} | kills=${kills ?? "-"} | accoladeXp=${accoladeXp ?? 0} | accolades=${accolades.length} | punches=${punches} | medalXp=${medalXp} | seasonXp=${seasonXp} | changes=${changes.length} | currencyChanges=${currencyChanges.length}${
+          `[match][xp] account=${accountId} | playlist=${playlistId} | place=${place ?? "-"} | kills=${kills ?? "-"} | accoladeXp=${accoladeXp ?? 0} | accolades=${accolades.length} | punches=${punches} | medalXp=${medalXp} | seasonXp=${seasonXp} | changes=${changes.length} | currencyChanges=${currencyChanges.length} | rewardItems=${lootItems.length}${
             punched.length > 0 ? ` | punched=${punched.join(",")}` : ""
           }`
         );
