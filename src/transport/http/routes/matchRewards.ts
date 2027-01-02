@@ -9,7 +9,10 @@ import {
   updateDailyQuestsFromMatchResult,
   type BattlePassRewardTable,
 } from "../../../domain/profile/commands";
-import { grantMissingTierRewards } from "../../../domain/profile/tierRewards";
+import {
+  grantMissingTierRewards,
+  takePendingTierRewards,
+} from "../../../domain/profile/tierRewards";
 
 /**
  * Relatório de fim de partida da GS (CoreV2): POST /fortnite/api/game/v2/battleroyale/recordresults.
@@ -24,6 +27,9 @@ import { grantMissingTierRewards } from "../../../domain/profile/tierRewards";
  * tier, e a resposta em FAthenaRewardResult com os grupos de recompensa — inclusive os itens
  * concedidos no campo `items` de um grupo, que é o que a tela de fim de partida mostra como
  * desbloqueado (como no Core-Backend, onde as umbrellas da vitória vão num grupo com items).
+ *
+ * Os itens de tier concedidos no dedicated_server/UpdateQuests (que chega antes) ficam pendentes
+ * por conta e são devolvidos aqui, para a tela receber.
  */
 export const matchRewardsRouter = Router();
 const profiles = new ProfileRepository();
@@ -343,6 +349,16 @@ matchRewardsRouter.post(
           quantity: number;
           itemProfile: string;
         }> = [];
+
+        // Itens de tier concedidos no UpdateQuests (que chega antes): entram na resposta daqui.
+        for (const pending of takePendingTierRewards(accountId)) {
+          lootItems.push({
+            itemType: pending.templateId,
+            itemGuid: pending.itemId,
+            quantity: pending.quantity,
+            itemProfile: "athena",
+          });
+        }
 
         if (place !== null && kills !== null) {
           const mode = playlistId === 10 ? "duo" : playlistId === 2 ? "solo" : "other";

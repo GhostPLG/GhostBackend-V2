@@ -38,6 +38,30 @@ export interface TierRewardGrantResult {
   granted: TierRewardGrant[];
 }
 
+/**
+ * Itens concedidos no UpdateQuests que ainda nao foram mostrados. O ticket de fim de partida e o
+ * recordresults (que responde FAthenaRewardResult, com os grupos de recompensa que a tela le); o
+ * UpdateQuests chega antes dele. Aqui o que sobra do UpdateQuests espera pelo recordresults.
+ */
+const PENDING_TTL_MS = 15 * 60 * 1000;
+const pendingByAccount = new Map<string, { at: number; grants: TierRewardGrant[] }>();
+
+export const queueTierRewards = (accountId: string, grants: TierRewardGrant[]): void => {
+  if (!accountId || grants.length === 0) return;
+  const existing = pendingByAccount.get(accountId);
+  const merged = existing ? [...existing.grants, ...grants] : [...grants];
+  pendingByAccount.set(accountId, { at: Date.now(), grants: merged });
+};
+
+export const takePendingTierRewards = (accountId: string): TierRewardGrant[] => {
+  if (!accountId) return [];
+  const entry = pendingByAccount.get(accountId);
+  if (!entry) return [];
+  pendingByAccount.delete(accountId);
+  if (Date.now() - entry.at > PENDING_TTL_MS) return [];
+  return entry.grants;
+};
+
 export const grantMissingTierRewards = (
   athena: Profile,
   currency: Profile,

@@ -11,7 +11,10 @@ import { advanceDailyQuestObjectives } from "../../../domain/profile/commands";
 import type { BattlePassRewardTable } from "../../../domain/profile/commands";
 import { getDailyQuests } from "../../../infrastructure/catalog/DailyQuests";
 import { getBattlePassRewardTable } from "../../../infrastructure/catalog/BattlePassRewards";
-import { grantMissingTierRewards } from "../../../domain/profile/tierRewards";
+import {
+  grantMissingTierRewards,
+  queueTierRewards,
+} from "../../../domain/profile/tierRewards";
 import { Profile, ProfileChange, bumpRevision } from "../../../domain/profile/Profile";
 import { resolveAdapter } from "../../../domain/build/adapter";
 import { epicError } from "../middleware/error";
@@ -209,6 +212,7 @@ const claimCompletedQuests = (
 
 // Concede os itens de tier que faltam no perfil. O reconcile grava as chaves de resgate e, nos
 // logs do 12.41, os itens nao apareciam no perfil (itemChanges=0, emote do tier 2 ausente).
+// Aqui o que e concedido fica pendente para o recordresults seguinte mostrar na tela.
 const grantTiers = async (
   accountId: string,
   profile: Profile,
@@ -229,10 +233,12 @@ const grantTiers = async (
     bumpRevision(currency);
     await profiles.save(currency);
   }
+  // Guarda os itens para o recordresults (que responde o FAthenaRewardResult da tela).
+  queueTierRewards(accountId, grant.granted);
   console.log(
     `[gs][quests] tier rewards | account=${accountId} | count=${grant.granted.length} | itens=${grant.granted
       .map((g) => g.templateId)
-      .join(",")}`
+      .join(",")} | pending=1`
   );
   return saved;
 };
