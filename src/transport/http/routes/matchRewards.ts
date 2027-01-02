@@ -10,6 +10,7 @@ import {
   type BattlePassRewardTable,
 } from "../../../domain/profile/commands";
 import { claimCompletedQuests } from "../../../domain/profile/claimQuests";
+import { applyMatchResultQuests } from "../../../domain/profile/matchQuestProgress";
 import {
   grantMissingTierRewards,
   takePendingTierRewards,
@@ -30,7 +31,8 @@ import {
  * ({ itemType, itemGuid, itemProfile, quantity }), que é o que a tela de fim de partida mostra.
  *
  * A daily de eliminação genérica (quest_s12_daily_elim) não chega no UpdateQuests: a GS conta
- * colocação e kills pelo resultado, então ela é avançada aqui e resgatada (claim) na hora.
+ * colocação e kills pelo resultado, então ela é avançada aqui (applyMatchResultQuests) e resgatada
+ * (claim) na hora.
  *
  * Os itens de tier concedidos no dedicated_server/UpdateQuests (que chega antes) ficam pendentes
  * por conta e são devolvidos aqui, para a tela receber.
@@ -377,6 +379,16 @@ matchRewardsRouter.post(
             athena = questResult.changedProfile;
             changes.push(...questResult.profileChanges);
           }
+
+          // Objetivos da season 12 contados pelo resultado (eliminação genérica): o getProgressDelta
+          // do commands.ts só conhece os nomes antigos, então eles são avançados aqui.
+          const matchQuests = applyMatchResultQuests(athena, season, {
+            mode,
+            place: place || 1,
+            kills,
+          });
+          changes.push(...matchQuests.changes);
+
           // Diárias que completaram pelo resultado (eliminação genérica): resgata na hora.
           const claim = claimCompletedQuests(accountId, athena, season);
           if (claim.claimed > 0) {
