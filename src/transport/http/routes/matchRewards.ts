@@ -25,8 +25,10 @@ import {
  * season_match_boost por cima, medalhas furando o punch card diário, XP supercharged (rested_xp),
  * XP de temporada (level/xp/accountLevel), estrelas do passe (book_level/book_xp), recompensas de
  * tier, e a resposta em FAthenaRewardResult com os grupos de recompensa — inclusive os itens
- * concedidos no campo `items` de um grupo, que é o que a tela de fim de partida mostra como
- * desbloqueado (como no Core-Backend, onde as umbrellas da vitória vão num grupo com items).
+ * concedidos no campo `items` de um grupo, no formato lootEntry do Core
+ * ({ itemType, itemGuid, itemProfile, quantity }), que é o que a tela de fim de partida mostra.
+ *
+ * No Core-Backend o grupo que leva `items` é o de FirstWin (rewardSource 8).
  *
  * Os itens de tier concedidos no dedicated_server/UpdateQuests (que chega antes) ficam pendentes
  * por conta e são devolvidos aqui, para a tela receber.
@@ -342,7 +344,7 @@ matchRewardsRouter.post(
         const beforeStars = Number(athena.stats.attributes?.book_xp ?? 0);
         const changes: ProfileChange[] = [];
         const currencyChanges: ProfileChange[] = [];
-        // Itens concedidos nesta partida, no formato de loot que a tela de fim de partida mostra.
+        // Itens concedidos nesta partida, no formato lootEntry do Core-Backend.
         const lootItems: Array<{
           itemType: string;
           itemGuid: string;
@@ -488,13 +490,17 @@ matchRewardsRouter.post(
           })
         );
         if (lootItems.length > 0) {
-          rewards.push({
-            rewardSource: REWARD_SOURCE.BookLevelUp,
+          // No Core-Backend os itens conquistados vao no grupo de FirstWin (8).
+          rewards.unshift({
+            rewardSource: REWARD_SOURCE.FirstWin,
             score: 0,
             seasonXp: 0,
             bookXp: 0,
             items: lootItems,
           });
+          console.log(
+            `[match][xp] reward group | account=${accountId} | ${JSON.stringify(lootItems)}`
+          );
         }
 
         answered.push({
