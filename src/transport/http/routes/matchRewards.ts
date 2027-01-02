@@ -9,6 +9,7 @@ import {
   updateDailyQuestsFromMatchResult,
   type BattlePassRewardTable,
 } from "../../../domain/profile/commands";
+import { claimCompletedQuests } from "../../../domain/profile/claimQuests";
 import {
   grantMissingTierRewards,
   takePendingTierRewards,
@@ -28,7 +29,8 @@ import {
  * concedidos no campo `items` de um grupo, no formato lootEntry do Core
  * ({ itemType, itemGuid, itemProfile, quantity }), que é o que a tela de fim de partida mostra.
  *
- * No Core-Backend o grupo que leva `items` é o de FirstWin (rewardSource 8).
+ * A daily de eliminação genérica (quest_s12_daily_elim) não chega no UpdateQuests: a GS conta
+ * colocação e kills pelo resultado, então ela é avançada aqui e resgatada (claim) na hora.
  *
  * Os itens de tier concedidos no dedicated_server/UpdateQuests (que chega antes) ficam pendentes
  * por conta e são devolvidos aqui, para a tela receber.
@@ -351,6 +353,7 @@ matchRewardsRouter.post(
           quantity: number;
           itemProfile: string;
         }> = [];
+        let questClaims = 0;
 
         // Itens de tier concedidos no UpdateQuests (que chega antes): entram na resposta daqui.
         for (const pending of takePendingTierRewards(accountId)) {
@@ -373,6 +376,12 @@ matchRewardsRouter.post(
           if (questResult) {
             athena = questResult.changedProfile;
             changes.push(...questResult.profileChanges);
+          }
+          // Diárias que completaram pelo resultado (eliminação genérica): resgata na hora.
+          const claim = claimCompletedQuests(accountId, athena, season);
+          if (claim.claimed > 0) {
+            changes.push(...claim.changes);
+            questClaims += claim.claimed;
           }
         }
 
@@ -515,7 +524,7 @@ matchRewardsRouter.post(
         });
 
         console.log(
-          `[match][xp] account=${accountId} | playlist=${playlistId} | place=${place ?? "-"} | kills=${kills ?? "-"} | accoladeXp=${accoladeXp ?? 0} | accolades=${accolades.length} | punches=${punches} | medalXp=${medalXp} | seasonXp=${seasonXp} | changes=${changes.length} | currencyChanges=${currencyChanges.length} | rewardItems=${lootItems.length}${
+          `[match][xp] account=${accountId} | playlist=${playlistId} | place=${place ?? "-"} | kills=${kills ?? "-"} | accoladeXp=${accoladeXp ?? 0} | accolades=${accolades.length} | punches=${punches} | medalXp=${medalXp} | seasonXp=${seasonXp} | quests=${questClaims} | changes=${changes.length} | currencyChanges=${currencyChanges.length} | rewardItems=${lootItems.length}${
             punched.length > 0 ? ` | punched=${punched.join(",")}` : ""
           }`
         );
