@@ -9,13 +9,14 @@ import {
   updateDailyQuestsFromMatchResult,
   type BattlePassRewardTable,
 } from "../../../domain/profile/commands";
+import { grantMissingTierRewards } from "../../../domain/profile/tierRewards";
 
 /**
  * Relatório de fim de partida da GS (CoreV2): POST /fortnite/api/game/v2/battleroyale/recordresults.
  *
- * Corpo: { playlistId, results: [{ accountId, place, kills, botKills, secondsAlive, playersOutlived?,
- *   side, accoladeXp?, accolades?: [{ templateId, count, medal }] }], countWins, matchId }
- * e, do Chapter 2, um relatório só de XP (xpOnly: true).
+ * Corpo: { playlistId, results: [{ accountId, place, kills, botKills, secondsAlive,
+ *   playersOutlived?, side, accoladeXp?, accolades?: [{ templateId, count, medal }] }],
+ *   countWins, matchId } e, do Chapter 2, um relatório só de XP (xpOnly: true).
  *
  * Faz o que o Core-Backend faz (services/fortnite/battleroyale.js): accoladeXp com o
  * season_match_boost por cima, medalhas furando o punch card diário, XP supercharged (rested_xp),
@@ -393,6 +394,19 @@ matchRewardsRouter.post(
             const reconciled = reconcileBattlePassRewards(athena, currency, table, season);
             changes.push(...reconciled.athenaChanges);
             currencyChanges.push(...reconciled.commonCoreChanges);
+
+            // O reconcile grava as chaves de resgate; confere item por item e adiciona o que falta
+            // (no 12.41 as chaves estavam la e o emote do tier 2 nao).
+            const tierGrant = grantMissingTierRewards(athena, currency, table, season);
+            changes.push(...tierGrant.athenaChanges);
+            currencyChanges.push(...tierGrant.currencyChanges);
+            if (tierGrant.granted.length > 0) {
+              console.log(
+                `[match][xp] tier rewards | account=${accountId} | count=${tierGrant.granted.length} | itens=${tierGrant.granted
+                  .map((g) => g.templateId)
+                  .join(",")}`
+              );
+            }
           } else {
             console.log(
               `[match][xp] sem tabela do passe | season=${season} | xp nao aplicado | account=${accountId}`

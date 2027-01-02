@@ -11,6 +11,7 @@ import { advanceDailyQuestObjectives } from "../../../domain/profile/commands";
 import type { BattlePassRewardTable } from "../../../domain/profile/commands";
 import { getDailyQuests } from "../../../infrastructure/catalog/DailyQuests";
 import { getBattlePassRewardTable } from "../../../infrastructure/catalog/BattlePassRewards";
+import { grantMissingTierRewards } from "../../../domain/profile/tierRewards";
 import { Profile, ProfileChange, bumpRevision } from "../../../domain/profile/Profile";
 import { resolveAdapter } from "../../../domain/build/adapter";
 import { epicError } from "../middleware/error";
@@ -206,6 +207,36 @@ const claimCompletedQuests = (
   return { claimed, xp: totalXp, changes };
 };
 
+// Concede os itens de tier que faltam no perfil. O reconcile grava as chaves de resgate e, nos
+// logs do 12.41, os itens nao apareciam no perfil (itemChanges=0, emote do tier 2 ausente).
+const grantTiers = async (
+  accountId: string,
+  profile: Profile,
+  season: number,
+  changes: ProfileChange[]
+): Promise<Profile> => {
+  const table = getBattlePassRewardTable(season);
+  if (!table) return profile;
+  let currency = await loadOrSeedProfile(accountId, "common_core", season);
+  const grant = grantMissingTierRewards(profile, currency, table, season);
+  if (grant.athenaChanges.length === 0 && grant.currencyChanges.length === 0) return profile;
+
+  changes.push(...grant.athenaChanges);
+  bumpRevision(profile);
+  const written = await profiles.save(profile);
+  const saved = written ?? profile;
+  if (grant.currencyChanges.length > 0) {
+    bumpRevision(currency);
+    await profiles.save(currency);
+  }
+  console.log(
+    `[gs][quests] tier rewards | account=${accountId} | count=${grant.granted.length} | itens=${grant.granted
+      .map((g) => g.templateId)
+      .join(",")}`
+  );
+  return saved;
+};
+
 // O servidor de jogo reenvia o mesmo relatorio (reportId): a contagem nao pode
 // ser somada duas vezes.
 const appliedReports = new Set<string>();
@@ -329,6 +360,9 @@ dedicatedServerRouter.post(
             const written = await profiles.save(saved);
             if (written) saved = written;
           }
+
+          // O tier pode ter subido: concede os itens que faltam no perfil.
+          saved = await grantTiers(accountId, saved, adapter.season, changes);
 
           const attributes = saved.stats.attributes as Record<string, any>;
           console.log(
